@@ -68,6 +68,25 @@ th,td{padding:10px 12px;text-align:left;border-top:1px solid #e6e4dd;vertical-al
 thead th{background:#eef3f2;border-top:0}
 .notice{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:10px 14px;font-size:14px}
 .protected{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.protected input,.protected textarea,.protected select{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+textarea{border:1px solid #b9b6ad;border-radius:8px;padding:10px;font-size:16px;line-height:1.7;background:#fff;width:100%;min-height:200px;resize:vertical}
+.head-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.rec{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:4px;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit}
+.rec:hover{border-color:var(--brand)}
+.rec .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rec .title{font-weight:700;font-size:17px}
+.rec .meta{font-size:14px;color:var(--muted)}
+.choices{display:flex;flex-direction:column;gap:8px}
+.choice{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:400;padding:10px 12px;border:1px solid #b9b6ad;border-radius:10px;min-height:46px;background:#fff}
+.choice input{width:22px;height:22px;min-height:0;accent-color:var(--brand);flex:0 0 auto}
+.choice.on{border:2px solid var(--brand);background:var(--brand-soft)}
+.member-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;padding:4px 0 0 12px}
+dl.info{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px}
+dl.info dt{font-size:13px;color:var(--muted)}
+dl.info dd{margin:0}
+.content{white-space:pre-wrap;line-height:1.9;font-size:16px}
+.scope-box{background:#eef3f2;border-radius:10px;padding:12px 16px;font-size:14px}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
 #wm{position:fixed;inset:0;pointer-events:none;z-index:20;overflow:hidden;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}
 #wm span{transform:rotate(-24deg);white-space:nowrap;font-size:15px;font-weight:700;color:rgba(31,42,40,.07);padding:56px 0;text-align:center}
 @media print{body{display:none !important}}
@@ -94,16 +113,18 @@ thead th{background:#eef3f2;border-top:0}
   <div class="wrap narrow">
     <h1>6桁コードの登録（初回のみ）</h1>
     <div class="card">
-      <p>ログインのたびに使う6桁コードを、認証アプリに登録します。</p>
+      <p>ログインのたびに使う6桁コードを、無料アプリ「<strong>Google Authenticator</strong>」に登録します。</p>
       <ol class="steps">
-        <li><strong>このスマホで開いている場合：</strong>下のボタンを押し、「パスワード」アプリ（または Google Authenticator）に追加します。</li>
-        <li><strong>パソコンで開いている場合：</strong>スマホの認証アプリで下の四角い模様（QRコード）を読み取ります。</li>
-        <li>認証アプリに表示された6桁の数字を、下の欄に入力します。</li>
+        <li>App Store（Androidは Google Play）で「Google Authenticator」をインストールします。</li>
+        <li>下の「キーをコピー」を押します。</li>
+        <li>Google Authenticatorで「コードを追加」→「<strong>セットアップ キーを入力</strong>」を選び、アカウントに「友の会 面談共有」、キーの欄に貼り付けて「追加」を押します。</li>
+        <li>表示された6桁の数字を、このページの下の欄に入力します。</li>
       </ol>
-      <a id="otpLink" class="btn primary" href="#">認証アプリに追加する</a>
-      <div id="qr" aria-label="認証アプリ用のQRコード"></div>
-      <p class="muted">読み取れない場合は、次の文字を認証アプリに手で入力してください。</p>
       <div id="secretText" class="secret"></div>
+      <button type="button" id="copySecret" class="btn primary">キーをコピー</button>
+      <p id="copyMsg" class="msg" role="status"></p>
+      <p class="muted">登録が終わるまでは、やり直してもキーは変わりません。パソコンで開いている場合は、Google Authenticatorの「QRコードをスキャン」で下の模様を読み取ることもできます。</p>
+      <div id="qr" aria-label="認証アプリ用のQRコード"></div>
     </div>
     <form id="enrollForm" class="card">
       <div class="field">
@@ -140,6 +161,7 @@ thead th{background:#eef3f2;border-top:0}
     <div class="brand">友の会 面談共有</div>
     <nav aria-label="メイン">
       <button type="button" data-view="home">ホーム</button>
+      <button type="button" data-view="records">面談記録</button>
       <button type="button" data-view="admin" data-admin-only hidden>管理</button>
     </nav>
     <div class="who"><span id="whoName"></span><button type="button" id="logoutBtn">ログアウト</button></div>
