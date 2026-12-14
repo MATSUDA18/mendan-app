@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>友の会 面談共有</title>
+<style>
+:root{
+  --brand:#2f6b64; --brand-dark:#1f4c47; --brand-soft:#e3efed;
+  --ink:#1f2a28; --muted:#55615e; --line:#dedcd5; --bg:#f6f5f1; --card:#ffffff;
+  --warn-bg:#fbf0d9; --warn-ink:#6b4500; --danger:#8a2c1c;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;color:var(--ink);background:var(--bg);font-size:16px;line-height:1.6;-webkit-text-size-adjust:100%}
+a{color:var(--brand)}
+[hidden]{display:none !important}
+button,input,select,textarea{font:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:20px}
+.narrow{max-width:520px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px}
+h1{font-size:24px;margin:0;line-height:1.4}
+h2{font-size:19px;margin:0}
+h3{font-size:17px;margin:0}
+p{margin:0}
+.muted{color:var(--muted);font-size:14px}
+.msg{min-height:1.4em;font-size:15px}
+.msg.err{color:var(--danger);font-weight:700}
+.btn{border:1px solid #b9b6ad;background:#fff;color:var(--ink);border-radius:10px;padding:10px 18px;min-height:46px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+.btn.danger{color:var(--danger);border-color:#c9a59d}
+.btn.small{min-height:44px;padding:8px 12px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:default}
+label{font-size:14px;font-weight:600}
+input,select{border:1px solid #b9b6ad;border-radius:8px;padding:10px;font-size:16px;background:#fff;min-height:46px;width:100%}
+.field{display:flex;flex-direction:column;gap:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:end}
+.code-input{font-size:28px;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
+.steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px}
+.secret{font-family:ui-monospace,Menlo,monospace;font-size:17px;background:#f1efe9;border-radius:8px;padding:10px 12px;word-break:break-all;user-select:all;-webkit-user-select:all}
+#qr{align-self:center;padding:8px;background:#fff}
+#qr img,#qr canvas{display:block}
+header.top{background:var(--brand);color:#fff;padding:6px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;position:sticky;top:0;z-index:5}
+header.top .brand{font-weight:700;font-size:17px;padding:10px 0}
+header.top nav{display:flex;flex-wrap:wrap;gap:4px;flex:1 1 auto}
+header.top nav button{background:transparent;border:0;color:#fff;padding:11px 14px;border-radius:8px;cursor:pointer;min-height:44px}
+header.top nav button[aria-current="page"]{background:#fff;color:var(--brand);font-weight:700}
+header.top .who{display:flex;align-items:center;gap:10px;font-size:14px}
+header.top .who button{background:transparent;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tabs button{border:1px solid #b9b6ad;background:#fff;border-radius:999px;padding:10px 18px;min-height:44px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+.list{display:flex;flex-direction:column;gap:10px}
+.row{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.row .main{flex:1 1 220px;min-width:0}
+.row .name{font-weight:700}
+.row .sub{font-size:13px;color:var(--muted);word-break:break-all}
+.row select{width:auto;min-width:120px}
+.badge{font-size:13px;border-radius:999px;padding:2px 10px;background:var(--brand-soft);color:var(--brand-dark)}
+.badge.off{background:#eee;color:#555}
+.badge.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.table-box{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}
+th,td{padding:10px 12px;text-align:left;border-top:1px solid #e6e4dd;vertical-align:top}
+thead th{background:#eef3f2;border-top:0}
+.notice{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:10px 14px;font-size:14px}
+.protected{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.protected input,.protected textarea,.protected select{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+textarea{border:1px solid #b9b6ad;border-radius:8px;padding:10px;font-size:16px;line-height:1.7;background:#fff;width:100%;min-height:200px;resize:vertical}
+.head-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.rec{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:4px;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit}
+.rec:hover{border-color:var(--brand)}
+.rec .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rec .title{font-weight:700;font-size:17px}
+.rec .meta{font-size:14px;color:var(--muted)}
+.choices{display:flex;flex-direction:column;gap:8px}
+.choice{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:400;padding:10px 12px;border:1px solid #b9b6ad;border-radius:10px;min-height:46px;background:#fff}
+.choice input{width:22px;height:22px;min-height:0;accent-color:var(--brand);flex:0 0 auto}
+.choice.on{border:2px solid var(--brand);background:var(--brand-soft)}
+.member-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;padding:4px 0 0 12px}
+dl.info{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px}
+dl.info dt{font-size:13px;color:var(--muted)}
+dl.info dd{margin:0}
+.content{white-space:pre-wrap;line-height:1.9;font-size:16px}
+.scope-box{background:#eef3f2;border-radius:10px;padding:12px 16px;font-size:14px}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+#wm{position:fixed;inset:0;pointer-events:none;z-index:20;overflow:hidden;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}
+#wm span{transform:rotate(-24deg);white-space:nowrap;font-size:15px;font-weight:700;color:rgba(31,42,40,.07);padding:56px 0;text-align:center}
+@media print{body{display:none !important}}
+</style>
+</head>
+<body>
+
+<!-- ログイン -->
+<section data-screen="login">
+  <div class="wrap narrow">
+    <h1>友の会 面談共有</h1>
+    <div class="card">
+      <h2>ログイン</h2>
+      <p>登録されたGoogleアカウント（Gmail）でログインしてください。</p>
+      <div id="gbtn" style="min-height:44px"></div>
+      <p id="loginMsg" class="msg" role="status"></p>
+    </div>
+    <p class="muted">このアプリは岐阜福祉事業支援友の会の関係者専用です。登録されていない方は利用できません。</p>
+  </div>
+</section>
+
+<!-- 6桁コードの初回登録 -->
+<section data-screen="enroll" hidden>
+  <div class="wrap narrow">
+    <h1>6桁コードの登録（初回のみ）</h1>
+    <div class="card">
+      <p>ログインのたびに使う6桁コードを、無料アプリ「<strong>Google Authenticator</strong>」に登録します。</p>
+      <ol class="steps">
+        <li>App Store（Androidは Google Play）で「Google Authenticator」をインストールします。</li>
+        <li>下の「キーをコピー」を押します。</li>
+        <li>Google Authenticatorで「コードを追加」→「<strong>セットアップ キーを入力</strong>」を選び、アカウントに「友の会 面談共有」、キーの欄に貼り付けて「追加」を押します。</li>
+        <li>表示された6桁の数字を、このページの下の欄に入力します。</li>
+      </ol>
+      <div id="secretText" class="secret"></div>
+      <button type="button" id="copySecret" class="btn primary">キーをコピー</button>
+      <p id="copyMsg" class="msg" role="status"></p>
+      <p class="muted">登録が終わるまでは、やり直してもキーは変わりません。パソコンで開いている場合は、Google Authenticatorの「QRコードをスキャン」で下の模様を読み取ることもできます。</p>
+      <div id="qr" aria-label="認証アプリ用のQRコード"></div>
+    </div>
+    <form id="enrollForm" class="card">
+      <div class="field">
+        <label for="enrollCode">認証アプリの6桁コード</label>
+        <input id="enrollCode" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" required>
+      </div>
+      <button class="btn primary" type="submit">登録してログイン</button>
+      <p id="enrollMsg" class="msg" role="status"></p>
+      <button class="btn" type="button" data-restart>最初からやり直す</button>
+    </form>
+  </div>
+</section>
+
+<!-- 6桁コードの入力 -->
+<section data-screen="code" hidden>
+  <div class="wrap narrow">
+    <h1>6桁コードの入力</h1>
+    <form id="codeForm" class="card">
+      <div class="field">
+        <label for="codeInput">認証アプリに表示されている6桁の数字</label>
+        <input id="codeInput" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" required>
+      </div>
+      <button class="btn primary" type="submit">ログイン</button>
+      <p id="codeMsg" class="msg" role="status"></p>
+      <button class="btn" type="button" data-restart>最初からやり直す</button>
+    </form>
+    <p class="muted">スマホを替えた・認証アプリを消したなどで6桁コードが分からない場合は、管理者（松田）に再設定を依頼してください。</p>
+  </div>
+</section>
+
+<!-- アプリ本体 -->
+<section data-screen="app" hidden>
+  <header class="top">
+    <div class="brand">友の会 面談共有</div>
+    <nav aria-label="メイン">
+      <button type="button" data-view="home">ホーム</button>
+      <button type="button" data-view="records">面談記録</button>
+      <button type="button" data-view="admin" data-admin-only hidden>管理</button>
+    </nav>
+    <div class="who"><span id="whoName"></span><button type="button" id="logoutBtn">ログアウト</button></div>
+  </header>
+  <main id="view" class="wrap protected"></main>
+  <div id="wm" aria-hidden="true"></div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="app.js"></script>
+</body>
+</html>
