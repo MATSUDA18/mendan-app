@@ -48,10 +48,12 @@ input,select{border:1px solid #b9b6ad;border-radius:8px;padding:10px;font-size:1
 .secret{font-family:ui-monospace,Menlo,monospace;font-size:17px;background:#f1efe9;border-radius:8px;padding:10px 12px;word-break:break-all;user-select:all;-webkit-user-select:all}
 #qr{align-self:center;padding:8px;background:#fff}
 #qr img,#qr canvas{display:block}
-header.top{background:var(--brand);color:#fff;padding:6px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;position:sticky;top:0;z-index:5}
+header.top{background:var(--brand);color:#fff;padding:6px 16px 0;display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;position:sticky;top:0;z-index:5}
 header.top .brand{font-weight:700;font-size:17px;padding:10px 0}
-header.top nav{display:flex;flex-wrap:wrap;gap:4px;flex:1 1 auto}
-header.top nav button{background:transparent;border:0;color:#fff;padding:11px 14px;border-radius:8px;cursor:pointer;min-height:44px}
+header.top nav{display:flex;flex-wrap:nowrap;gap:4px;order:3;flex:1 0 100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:6px}
+header.top nav::-webkit-scrollbar{display:none}
+header.top .who{margin-left:auto}
+header.top nav button{background:transparent;border:0;color:#fff;padding:11px 16px;border-radius:8px;cursor:pointer;min-height:44px;white-space:nowrap;flex:0 0 auto;font-size:16px}
 header.top nav button[aria-current="page"]{background:#fff;color:var(--brand);font-weight:700}
 header.top .who{display:flex;align-items:center;gap:10px;font-size:14px}
 header.top .who button{background:transparent;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}
@@ -108,13 +110,54 @@ dl.info dd{margin:0}
   body:not(.print-report){display:none !important}
   body.print-report{background:#fff}
   body.print-report header.top,body.print-report #wm{display:none !important}
-  body.print-report #view > *:not(.a4-wrap){display:none !important}
+  body.print-report #view > *:not(.report-layout){display:none !important}
+  body.print-report .report-side{display:none !important}
+  body.print-report .report-layout{display:block !important}
+  body.print-report .a4-sizer{width:auto !important;height:auto !important}
+  body.print-report .a4-sizer > .a4{position:static !important}
   body.print-report #view{padding:0;max-width:none}
-  body.print-report .a4-wrap{height:auto !important;overflow:visible;box-shadow:none;border:0}
+  body.print-report .a4-wrap{height:auto !important;overflow:visible;box-shadow:none;border:0;background:none;padding:0}
   body.print-report .a4{transform:none !important;box-shadow:none;width:auto;min-height:0;padding:0}
   body.print-report .a4-edit{outline:none !important;background:none !important}
 }
 @page{size:A4;margin:15mm}
+.wrap.wide{max-width:1560px}
+@media (min-width:1024px){
+  body{font-size:17px}
+  header.top{padding:6px 24px 0}
+  header.top nav{flex:1 1 auto;order:0;padding-bottom:0}
+  header.top .who{margin-left:0}
+}
+.report-layout{display:flex;flex-direction:column;gap:16px}
+.report-side{display:flex;flex-direction:column;gap:16px;order:-1}
+@media (min-width:1100px){
+  .report-layout{display:grid;grid-template-columns:minmax(0,1fr) 400px;align-items:start}
+  .report-side{order:0;position:sticky;top:80px;max-height:calc(100vh - 96px);overflow:auto}
+}
+.a4-wrap{overflow:auto;background:#e9e7e1;border-radius:12px;padding:16px;-webkit-overflow-scrolling:touch}
+.a4-sizer{position:relative;margin:0 auto}
+.a4-sizer > .a4{position:absolute;top:0;left:0;margin:0}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal-h{text-align:center;font-size:13px;font-weight:700;padding:4px 0;color:var(--muted)}
+.cal-h.sun,.cal-d.sun .cal-num{color:#b3261e}
+.cal-h.sat,.cal-d.sat .cal-num{color:#1f5fa8}
+.cal-d{min-height:96px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 5px;display:flex;flex-direction:column;gap:2px;align-items:stretch;text-align:left;font:inherit;color:inherit;cursor:pointer;overflow:hidden;position:relative}
+.cal-d.empty{background:transparent;border:0;cursor:default}
+.cal-d.today{border:2px solid var(--brand)}
+.cal-num{font-size:14px;font-weight:700}
+.cal-item{font-size:12px;line-height:1.35;background:var(--brand-soft);color:var(--brand-dark);border-radius:4px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-item.done{background:#ececec;color:#555;text-decoration:line-through}
+.cal-item.next{background:#fbe3d6;color:#7a2e12}
+.cal-more{font-size:11px;color:var(--muted)}
+.cal-dot{display:none}
+.cal-legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cal-legend .cal-item{font-size:13px}
+@media (max-width:560px){header.top #whoName{display:none}}
+@media (max-width:640px){
+  .cal-d{min-height:54px;padding:3px}
+  .cal-d .cal-item,.cal-d .cal-more{display:none}
+  .cal-dot{display:block;position:absolute;bottom:4px;right:4px;background:var(--brand);color:#fff;border-radius:999px;font-size:11px;min-width:18px;text-align:center;padding:0 4px}
+}
 .protected [contenteditable]{-webkit-user-select:text;user-select:text}
 .a4-wrap{width:100%;overflow:hidden;position:relative}
 .a4{width:794px;min-height:1123px;margin:0 auto;padding:57px;box-sizing:border-box;background:#fff;color:#111;transform-origin:top left;box-shadow:0 1px 6px rgba(0,0,0,.18);font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;font-size:14px;line-height:1.7;display:flex;flex-direction:column;gap:12px}
@@ -212,6 +255,7 @@ dl.info dd{margin:0}
     <div class="brand">友の会 面談共有</div>
     <nav aria-label="メイン">
       <button type="button" data-view="home">ホーム</button>
+      <button type="button" data-view="schedule">予定</button>
       <button type="button" data-view="records">面談記録</button>
       <button type="button" data-view="issues">課題</button>
       <button type="button" data-view="stats">集計</button>

@@ -220,10 +220,12 @@ function go(view, opts) {
   if (opts && 'id' in opts) state.recordId = opts.id;
   const navKey = view.startsWith('record') || view === 'report' ? 'records' : view;
   for (const b of document.querySelectorAll('nav [data-view]')) {
-    if (b.dataset.view === navKey) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    if (b.dataset.view === navKey) { b.setAttribute('aria-current', 'page'); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  const renderers = { report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
+  $('view').classList.toggle('wide', view === 'report' || view === 'schedule' || view === 'stats');
+  const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
   (renderers[view] || renderHome)();
 }
 
@@ -275,7 +277,7 @@ async function renderHome() {
   const recent = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const upcoming = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const todo = el('div', { class: 'list' });
-  fill(view, 
+  fill(view,
     el('div', { class: 'head-row' },
       el('h1', null, 'ホーム'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
@@ -283,7 +285,9 @@ async function renderHome() {
     todo,
     el('div', { class: 'card' }, el('h2', null, '最近の面談記録'), recent,
       el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, 'すべての記録を見る・検索する')),
-    el('div', { class: 'card' }, el('h2', null, '今後2週間の次回面談予定'), upcoming)
+    el('div', { class: 'card' }, el('h2', null, '今後2週間の予定'), upcoming,
+      el('button', { type: 'button', class: 'btn', onclick: () => go('schedule') }, 'カレンダーで見る')),
+    appUrlCard()
   );
   try {
     const r = await api('home');
@@ -300,15 +304,34 @@ async function renderHome() {
     if (r.unread_comment_count) boxes.push(el('div', { class: 'card' }, el('h2', null, '未読のコメントがある記録（' + r.unread_comment_count + '件）'), ...r.unread_comments.map(recCard)));
     fill(todo, ...boxes);
     fill(recent, ...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
-    fill(upcoming, ...(r.upcoming.length
+    const sch = (r.schedules || []).map((x) => el('button', { type: 'button', class: 'rec', onclick: () => { state.calMonth = { y: +x.date.slice(0, 4), m: +x.date.slice(5, 7) - 1 }; state.calDay = x.date; go('schedule'); } },
+      el('div', { class: 'top' }, el('span', { class: 'title' }, x.date.replace(/-/g, '/').slice(5) + (x.time ? ' ' + x.time : '')), el('span', null, x.names.join('・') + ' さん'), el('span', { class: 'badge' }, '予定')),
+      el('div', { class: 'meta' }, x.office_name + (x.kind ? '　' + x.kind : ''))));
+    fill(upcoming, sch, ...(r.upcoming.length
       ? r.upcoming.map((x) => el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: x.id }) },
         el('div', { class: 'top' }, el('span', { class: 'title' }, x.next_date), el('span', null, x.subject_name)),
         el('div', { class: 'meta' }, x.office_name + '　前回：' + x.held_at.slice(0, 10) + '（' + x.kind + '）')))
-      : [el('p', { class: 'muted' }, '予定はありません。')]));
+      : sch.length ? [] : [el('p', { class: 'muted' }, '予定はありません。')]));
   } catch (e) {
     fill(recent, el('p', { class: 'msg err' }, e.message));
     upcoming.replaceChildren();
   }
+}
+
+// パソコン・iPadで開くときのアドレス（いつでも確認・コピーできるように）
+function appUrlCard() {
+  const url = location.origin + location.pathname.replace(/index\.html$/, '');
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const copy = el('button', { type: 'button', class: 'btn small' }, 'アドレスをコピー');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); msg.textContent = 'コピーしました。パソコンのブラウザに貼り付けて開いてください。'; }
+    catch (e) { msg.textContent = 'コピーできませんでした。上のアドレスを書き写してください。'; }
+  });
+  return el('div', { class: 'card' },
+    el('h2', null, 'パソコン・iPadで開くとき'),
+    el('p', null, 'パソコンやiPadのブラウザ（Chrome・Safari・Edgeなど）で、次のアドレスを開いてください。スマホと同じGmailでログインできます' + (canWrite() ? '（教育部・管理者は6桁コードも入力します）' : '') + '。'),
+    el('div', { class: 'secret', style: 'user-select:all;-webkit-user-select:all' }, url),
+    el('div', { class: 'actions' }, copy), msg);
 }
 
 // ---------- 面談記録：一覧と検索 ----------
@@ -338,7 +361,7 @@ async function renderRecords() {
     runSearch(results, count);
   });
 
-  fill(view, 
+  fill(view,
     el('div', { class: 'head-row' },
       el('h1', null, '面談記録'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
@@ -375,7 +398,7 @@ async function renderRecordDetail() {
     if (!window.confirm('この記録を削除しますか？一覧や検索に表示されなくなります。')) return;
     try { await api('adminDeleteRecord', { id: r.id }); go('records'); } catch (e) { window.alert(e.message); }
   });
-  fill(view, 
+  fill(view,
     el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('records') }, '← 面談記録の一覧へ'),
     cleanup,
     el('div', { class: 'card' },
@@ -476,7 +499,7 @@ async function renderIssues() {
   const officeSel = select('iOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
   officeSel.addEventListener('change', () => { state.issueFilter.office_id = officeSel.value; renderIssues(); });
   const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'ステータスで絞り込み' });
-  fill(view, 
+  fill(view,
     el('h1', null, '課題一覧'),
     el('p', { class: 'muted' }, '面談記録から切り出した課題です。元の面談記録を見られる方だけに表示されます。'),
     el('div', { class: 'card' }, field('事業所', officeSel), chips),
@@ -877,6 +900,15 @@ async function renderRecordForm() {
     try {
       const r = await api('saveRecord', { record: data });
       if (!editing) state.consents = null;
+      if (!editing && state.scheduleId) {
+        // 予定から始めた面談は、予定を「済み」にして記録とつなぐ
+        const sid = state.scheduleId;
+        state.scheduleId = null;
+        api('listSchedules', {}).then((x) => {
+          const sc = x.items.find((i) => i.id === sid);
+          if (sc) return api('saveSchedule', { schedule: Object.assign({}, sc, { status: '済み', record_id: r.id }) });
+        }).catch(() => {});
+      }
       state.afterSave = !!(pasteBox && $('fPaste') && $('fPaste').value.trim());
       go('recordDetail', { id: r.id });
     } catch (e) {
@@ -963,7 +995,11 @@ async function renderConsentPrep() {
     el('button', { type: 'submit', class: 'btn primary' }, '同意画面を開いて、対象者に渡す'),
     el('p', { id: 'cpMsg', class: 'msg', role: 'status' }),
     el('p', { class: 'muted' }, '同時面談では、1人ずつ順番に同意していただきます。同意画面を開いている間は、他の画面には移れません。全員が終わったら、担当者の6桁コード（Google Authenticator）を入力して戻ります。'));
-  addName('');
+  const pre = state.prepPrefill;
+  state.prepPrefill = null;
+  (pre && pre.names && pre.names.length ? pre.names : ['']).slice(0, 6).forEach((n) => addName(n));
+  if (pre) setTimeout(() => { if ($('cpOffice')) $('cpOffice').value = pre.office_id; }, 0);
+  state.scheduleId = pre ? pre.schedule_id : null;
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const officeId = $('cpOffice').value;
@@ -1072,7 +1108,7 @@ async function renderConsent() {
   });
 
   const section = (title, ...kids) => el('section', { class: 'card' }, el('h2', null, title), ...kids);
-  fill(view, 
+  fill(view,
     el('h1', null, '面談の記録と共有についての確認'),
     el('p', { style: 'font-size:18px;font-weight:700' }, name + ' さん（' + d.office_name + '）' + (d.names.length > 1 ? '　' + (d.index + 1) + '／' + d.names.length + '人目' : '')),
     CONSENT_IS_DRAFT ? el('p', { class: 'muted' }, '※この説明文は確認中の案です。') : null,
@@ -1119,7 +1155,7 @@ function renderHandback() {
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); btn.disabled = false; }
   });
   const d = state.consentDraft || { names: [] };
-  fill(view, 
+  fill(view,
     el('div', { class: 'card', style: 'text-align:center;align-items:center' },
       el('h1', null, h.quit ? '同意を取りやめました' : 'ありがとうございました'),
       el('p', null, '端末を担当者にお戻しください。')),
@@ -1127,6 +1163,254 @@ function renderHandback() {
       el('p', { class: 'muted' }, '担当者の方へ：Google Authenticatorに表示されている6桁の数字を入力してください。'),
       h.quit && got.length ? el('p', { class: 'notice' }, '同意した方：' + got.map((c) => c.subject_name).join('・') + '（' + got.length + '／' + d.names.length + '名）。戻ると、同意した方だけで記録を入力します。') : null,
       field('担当者の6桁コード', input), btn, msg));
+}
+
+// ---------- 面談の予定 ----------
+const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+
+// 事業所の管理者からの依頼文（LINEなど）から、日付・時刻・氏名・事業所・種類を読み取る
+function parseRequest(text, offices, today, skipNames) {
+  const z2h = (t) => t.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/：/g, ':').replace(/／/g, '/');
+  const src = z2h(String(text || ''));
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const addDays = (n) => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
+  const findDate = (line) => {
+    let m;
+    if ((m = /(\d{4})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/.exec(line))) return new Date(+m[1], +m[2] - 1, +m[3]);
+    if ((m = /(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(line)) || (m = /(?:^|[^\d:])(\d{1,2})\/(\d{1,2})(?![\d:])/.exec(line))) {
+      const mo = +m[1], d = +m[2];
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+      let y = base.getFullYear();
+      if (new Date(y, mo - 1, d) < addDays(-30)) y++;   // 年をまたぐ依頼（12月に1月の依頼など）
+      return new Date(y, mo - 1, d);
+    }
+    if (/本日|今日/.test(line)) return addDays(0);
+    if (/明後日|あさって/.test(line)) return addDays(2);
+    if (/明日|あした/.test(line)) return addDays(1);
+    if ((m = /(来週|再来週|今週)?\s*の?\s*([日月火水木金土])曜/.exec(line))) {
+      const want = WEEK.indexOf(m[2]);
+      let diff = (want - base.getDay() + 7) % 7;
+      if (m[1] === '来週') diff = (want - base.getDay() + 7) % 7 + (want > base.getDay() ? 7 : 0) || 7;
+      if (m[1] === '再来週') diff = ((want - base.getDay() + 7) % 7 || 7) + 7;
+      if (!m[1] && diff === 0) diff = 7;
+      return addDays(diff);
+    }
+    if ((m = /(?:^|[^\d月\/])(\d{1,2})\s*日/.exec(line))) {
+      const d = +m[1];
+      if (d < 1 || d > 31) return null;
+      let dt = new Date(base.getFullYear(), base.getMonth(), d);
+      if (dt < base) dt = new Date(base.getFullYear(), base.getMonth() + 1, d);
+      return dt;
+    }
+    return null;
+  };
+  const findTime = (line) => {
+    let m, h, mi = 0;
+    if ((m = /(午前|午後|朝|夕方|夜)?\s*(\d{1,2})\s*時\s*(半|(\d{1,2})\s*分)?/.exec(line))) {
+      h = +m[2]; mi = m[3] === '半' ? 30 : m[4] ? +m[4] : 0;
+      if ((m[1] === '午後' || m[1] === '夕方' || m[1] === '夜') && h < 12) h += 12;
+      else if (!m[1] && h >= 1 && h <= 7) h += 12;   // 「2時」は午後とみなす
+    } else if ((m = /(\d{1,2}):(\d{2})/.exec(line))) { h = +m[1]; mi = +m[2]; if (h >= 1 && h <= 7) h += 12; }
+    else return '';
+    return h <= 23 && mi <= 59 ? p2(h) + ':' + p2(mi) : '';
+  };
+  const NOT_NAMES = ['皆', 'みな', '皆様', 'みなさん', '利用者', '職員', '管理者', '担当', 'お客', '新人', '各', 'ご本人', '本人', '先方', '上司', '事務', 'スタッフ', '方'];
+  const findNames = (line) => {
+    const out = [];
+    const re = /([一-龥々ァ-ヶーぁ-ん]{1,6}?(?:\s?[一-龥々ァ-ヶーぁ-ん]{1,5})?)\s*(さん|様|さま|くん|君|氏)/g;
+    let m;
+    while ((m = re.exec(line))) {
+      // 名前の前についた「〇日」「2時半に」「職員の」などを取り除く（助詞のあとに漢字・カタカナが続くところまで）
+      let n = m[1].replace(/^.*[にとはがをでへやものら、。・](?=[一-龥々ァ-ヶ])/, '').replace(/^(日|月|時|分|半|曜日?|頃|ごろ)\s*/, '').replace(/^(と|や|の|は|を|に|で|、|。)+/, '').replace(/^.*(について|の件で|ですが|ので|から|まで|ます|して|ください|お願い|面談|次回|予定|今度|あと|それと|また)/, '').trim();
+      if (!n || NOT_NAMES.includes(n) || (skipNames || []).some((s) => s && n.indexOf(s) === 0)) continue;
+      if (!out.includes(n)) out.push(n);
+    }
+    return out;
+  };
+  const findOffice = (t) => {
+    const hits = [];
+    for (const o of offices) {
+      const keys = [o.name, o.name.replace(/\s/g, ''), o.name.replace(/^ほたるの/, '').replace(/\s/g, '')];
+      if (keys.some((k) => k && t.replace(/\s/g, '').indexOf(k) >= 0)) hits.push(o);
+    }
+    if (hits.length === 1) return hits[0].id;
+    const exact = hits.filter((o) => t.replace(/\s/g, '').indexOf(o.name.replace(/\s/g, '')) >= 0);
+    return exact.length === 1 ? exact[0].id : '';
+  };
+  const findKind = (t) => (/新入|新人|入職/.test(t) ? '新入職員面談' : /役職|管理者面談|リーダー/.test(t) ? '役職者面談' : /フォロー/.test(t) ? 'フォローアップ面談' : '');
+
+  // 日付が書かれた行ごとに1件。日付のない行は、直前の予定の続きとして読む
+  const lines = src.split(/\n/).map((l) => l.trim()).filter(Boolean);
+  const items = [];
+  for (const line of lines) {
+    const d = findDate(line);
+    if (d) items.push({ date: ymd(d), lines: [line] });
+    else if (items.length) items[items.length - 1].lines.push(line);
+  }
+  const wholeOffice = findOffice(src), wholeKind = findKind(src);
+  const allNames = findNames(src);
+  return items.map((it) => {
+    const t = it.lines.join('\n');
+    const names = findNames(t);
+    return {
+      date: it.date, time: findTime(t), office_id: findOffice(t) || wholeOffice, kind: findKind(t) || wholeKind,
+      names: names.length ? names : (items.length === 1 ? allNames : []), memo: it.lines[0].slice(0, 100),
+    };
+  });
+}
+
+function scheduleEditor(x, offices, onSaved) {
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const date = el('input', { type: 'date', value: x.date || '' });
+  const time = el('input', { type: 'time', value: x.time || '' });
+  const office = select('', offices.map((o) => [o.id, o.name]), x.office_id || '', '選んでください');
+  const names = el('input', { value: (x.names || []).join('、'), autocomplete: 'off', placeholder: '例：山田 花子、佐藤 一郎' });
+  const kind = select('', KINDS, x.kind || '', '未定');
+  const memo = el('input', { value: x.memo || '', maxlength: '500', autocomplete: 'off' });
+  const lab = (t, input) => el('label', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, t), input);
+  const save = el('button', { type: 'button', class: 'btn primary' }, x.id ? '変更を保存' : 'この内容で予定に登録');
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      await api('saveSchedule', { schedule: { id: x.id || '', date: date.value, time: time.value, office_id: office.value,
+        names: names.value.split(/[、,，\s]+/).map((n) => n.trim()).filter(Boolean), kind: kind.value, memo: memo.value, status: x.status || '予定', record_id: x.record_id || '' } });
+      onSaved();
+    } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; }
+  });
+  return el('div', { class: 'card', style: 'padding:14px;gap:10px' },
+    el('div', { class: 'grid' }, lab('日付', date), lab('時刻', time), lab('事業所', office), lab('面談の種類', kind)),
+    lab('面談する方（複数は「、」で区切る）', names), lab('メモ', memo),
+    el('div', { class: 'actions' }, save), msg);
+}
+
+async function renderSchedule() {
+  const view = $('view');
+  const now = new Date();
+  const cur = state.calMonth || (state.calMonth = { y: now.getFullYear(), m: now.getMonth() });
+  let offices = [];
+  try { offices = await loadOffices(); } catch (e) { /* 下で表示 */ }
+  const p2 = (n) => String(n).padStart(2, '0');
+  const first = new Date(cur.y, cur.m, 1), last = new Date(cur.y, cur.m + 1, 0);
+  const from = cur.y + '-' + p2(cur.m + 1) + '-01', to = cur.y + '-' + p2(cur.m + 1) + '-' + p2(last.getDate());
+  const todayStr = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate());
+  let data;
+  try { data = await api('listSchedules', { from, to }); } catch (e) { fill(view, el('h1', null, '予定'), el('p', { class: 'msg err' }, e.message)); return; }
+
+  // ---- 依頼文の貼り付け ----
+  let pasteCard = null;
+  if (data.can_edit) {
+    const area = el('textarea', { style: 'min-height:130px', placeholder: '例：お疲れ様です。12月20日（土）の14時から、山田さんと佐藤さんの面談をお願いできますか。よろしくお願いします。' });
+    const out = el('div', { class: 'list' });
+    const readBtn = el('button', { type: 'button', class: 'btn primary' }, '読み取る');
+    const rmsg = el('p', { class: 'msg', role: 'status' });
+    readBtn.addEventListener('click', async () => {
+      let skip = [];
+      try { skip = (await api('members')).members.map((m) => m.name.split(/\s/)[0]).concat([state.user.name.split(/\s/)[0]]); } catch (e) { /* 無視 */ }
+      const found = parseRequest(area.value, offices, new Date(), skip);
+      if (!found.length) {
+        rmsg.textContent = '日付が見つかりませんでした。下の「手で予定を入れる」から入力してください。'; rmsg.classList.add('err');
+        fill(out);
+        return;
+      }
+      rmsg.classList.remove('err');
+      rmsg.textContent = found.length + '件の予定を読み取りました。内容を確認・修正してから登録してください（読み取れなかった項目は空欄です）。';
+      fill(out, found.map((x) => scheduleEditor(x, offices, () => { state.calMonth = { y: +x.date.slice(0, 4) || cur.y, m: (+x.date.slice(5, 7) || cur.m + 1) - 1 }; renderSchedule(); })));
+    });
+    const manual = el('button', { type: 'button', class: 'btn' }, '手で予定を入れる');
+    manual.addEventListener('click', () => fill(out, scheduleEditor({ date: todayStr }, offices, renderSchedule)));
+    pasteCard = el('details', { class: 'card', open: true },
+      el('summary', { style: 'cursor:pointer;font-weight:700;font-size:17px' }, '事業所からの依頼（LINEなど）を貼り付けて予定を作る'),
+      el('div', { style: 'display:flex;flex-direction:column;gap:10px;padding-top:10px' },
+        el('p', { class: 'muted' }, 'LINEの文章をそのまま貼り付けてください。あいさつなどが混ざっていても、日付・時刻・「〇〇さん」・事業所名・面談の種類を読み取ります。貼り付けた文章そのものは保存されません。'),
+        area, el('div', { class: 'actions' }, readBtn, manual), rmsg, out));
+  }
+
+  // ---- カレンダー ----
+  const byDay = {};
+  for (const x of data.items) (byDay[x.date] = byDay[x.date] || { s: [], n: [] }).s.push(x);
+  for (const x of data.next_dates) (byDay[x.date] = byDay[x.date] || { s: [], n: [] }).n.push(x);
+  const dayList = el('div', { class: 'list' });
+  const showDay = (ds) => {
+    const e = byDay[ds] || { s: [], n: [] };
+    const d = new Date(ds);
+    const head = el('h2', null, (+ds.slice(5, 7)) + '月' + (+ds.slice(8, 10)) + '日（' + WEEK[new Date(+ds.slice(0, 4), +ds.slice(5, 7) - 1, +ds.slice(8, 10)).getDay()] + '）の予定');
+    const rows = [];
+    for (const x of e.s) {
+      const msg = el('p', { class: 'msg', role: 'status' });
+      const acts = [];
+      if (x.can_edit && x.status === '予定') {
+        acts.push(el('button', { type: 'button', class: 'btn small primary', onclick: () => {
+          state.prepPrefill = { office_id: x.office_id, names: x.names, schedule_id: x.id };
+          go('consentPrep');
+        } }, 'この予定で面談を始める'));
+      }
+      if (x.can_edit) {
+        const edit = el('button', { type: 'button', class: 'btn small' }, '変更');
+        const box = el('div');
+        edit.addEventListener('click', () => fill(box, scheduleEditor(x, offices, renderSchedule)));
+        const st = el('select', { 'aria-label': '予定の状態' }, ['予定', '済み', '中止'].map((v) => el('option', { value: v, selected: v === x.status }, v)));
+        st.style.width = 'auto';
+        st.addEventListener('change', async () => {
+          try { await api('saveSchedule', { schedule: Object.assign({}, x, { status: st.value }) }); renderSchedule(); }
+          catch (er) { msg.textContent = er.message; msg.classList.add('err'); }
+        });
+        const del = el('button', { type: 'button', class: 'btn small danger' }, '削除');
+        del.addEventListener('click', async () => {
+          if (!window.confirm('この予定を削除しますか？')) return;
+          try { await api('deleteSchedule', { id: x.id }); renderSchedule(); } catch (er) { msg.textContent = er.message; msg.classList.add('err'); }
+        });
+        acts.push(edit, st, del);
+        rows.push(el('div', { class: 'issue' },
+          el('div', { class: 'top', style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
+            el('strong', { style: 'font-size:17px' }, (x.time || '時刻未定') + '　' + x.names.join('・') + ' さん'),
+            el('span', { class: 'badge' + (x.status === '予定' ? '' : ' off') }, x.status), x.kind ? el('span', { class: 'badge' }, x.kind) : null),
+          el('div', { class: 'muted' }, x.office_name + (x.memo ? '　メモ：' + x.memo : '') + '　（登録：' + x.created_by_name + '）'),
+          x.record_id ? el('button', { type: 'button', class: 'btn small', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: x.record_id }) }, '面談記録を開く') : null,
+          el('div', { class: 'actions', style: 'align-items:center' }, acts), box, msg));
+      } else {
+        rows.push(el('div', { class: 'issue' }, el('strong', null, (x.time || '時刻未定') + '　' + x.names.join('・') + ' さん'), el('div', { class: 'muted' }, x.office_name + '・' + x.status)));
+      }
+    }
+    for (const n of e.n) {
+      rows.push(el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: n.record_id }) },
+        el('div', { class: 'top' }, el('span', { class: 'badge warn' }, '次回面談予定日'), el('span', { class: 'title' }, n.names.join('・') + ' さん')),
+        el('div', { class: 'meta' }, n.office_name + '（面談記録に書かれた次回予定）')));
+    }
+    fill(dayList, head, rows.length ? rows : [el('p', { class: 'muted' }, 'この日の予定はありません。')]);
+    state.calDay = ds;
+  };
+  const grid = el('div', { class: 'cal' }, WEEK.map((w, i) => el('div', { class: 'cal-h' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') }, w)));
+  for (let i = 0; i < first.getDay(); i++) grid.append(el('div', { class: 'cal-d empty' }));
+  for (let d = 1; d <= last.getDate(); d++) {
+    const ds = cur.y + '-' + p2(cur.m + 1) + '-' + p2(d);
+    const e = byDay[ds] || { s: [], n: [] };
+    const wd = new Date(cur.y, cur.m, d).getDay();
+    const live = e.s.filter((x) => x.status !== '中止');
+    const cell = el('button', { type: 'button', class: 'cal-d' + (ds === todayStr ? ' today' : '') + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''),
+      'aria-label': (cur.m + 1) + '月' + d + '日 予定' + (live.length + e.n.length) + '件', onclick: () => showDay(ds) },
+      el('span', { class: 'cal-num' }, String(d)),
+      live.slice(0, 3).map((x) => el('span', { class: 'cal-item' + (x.status === '済み' ? ' done' : '') }, (x.time ? x.time + ' ' : '') + x.names.join('・'))),
+      e.n.slice(0, 2).map((x) => el('span', { class: 'cal-item next' }, '次回 ' + x.names.join('・'))),
+      live.length + e.n.length > 5 ? el('span', { class: 'cal-more' }, '他' + (live.length + e.n.length - 5) + '件') : null,
+      live.length + e.n.length ? el('span', { class: 'cal-dot' }, String(live.length + e.n.length)) : null);
+    grid.append(cell);
+  }
+  const move = (k) => { const d = new Date(cur.y, cur.m + k, 1); state.calMonth = { y: d.getFullYear(), m: d.getMonth() }; state.calDay = null; renderSchedule(); };
+  fill(view,
+    el('h1', null, '面談の予定'),
+    pasteCard,
+    el('div', { class: 'card' },
+      el('div', { class: 'head-row' },
+        el('button', { type: 'button', class: 'btn small', onclick: () => move(-1) }, '‹ 前の月'),
+        el('h2', null, cur.y + '年' + (cur.m + 1) + '月'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => move(1) }, '次の月 ›')),
+      el('div', { class: 'cal-legend muted' }, el('span', { class: 'cal-item' }, '予定'), el('span', { class: 'cal-item done' }, '済み'), el('span', { class: 'cal-item next' }, '次回面談予定日（記録から）')),
+      grid,
+      el('p', { class: 'muted' }, '日付を押すと、その日の予定が下に表示されます。')),
+    el('div', { class: 'card' }, dayList));
+  showDay(state.calDay && state.calDay.slice(0, 7) === from.slice(0, 7) ? state.calDay : (todayStr.slice(0, 7) === from.slice(0, 7) ? todayStr : from));
 }
 
 // ---------- 報告書（A4・1枚）とLINE ----------
@@ -1209,18 +1493,27 @@ async function renderReport() {
     a4Field('課題と対応状況', issuesText, { pre: true }),
     a4Field('面談者の所見', feelLines, { pre: true }),
     a4Field('備考', '', { pre: true }));
-  const wrap = el('div', { class: 'a4-wrap' }, page);
+  const sizer = el('div', { class: 'a4-sizer' }, page);
+  const wrap = el('div', { class: 'a4-wrap' }, sizer);
   const over = el('p', { class: 'msg', role: 'status' });
+  let zoom = 1;
   const fit = () => {
-    const w = wrap.clientWidth;
-    const scale = Math.min(1, w / 794);
+    // 画面の幅に合わせて表示（パソコン・iPadでは大きく。拡大・縮小ボタンでも変えられる）
+    const w = (wrap.clientWidth || 826) - 32;
+    const base = Math.min(w >= 900 ? 1.5 : 1, w / 794);
+    const scale = base * zoom;
     page.style.transform = 'scale(' + scale + ')';
-    wrap.style.height = (1123 * scale) + 'px';
+    sizer.style.width = (794 * scale) + 'px';
+    sizer.style.height = (1123 * scale) + 'px';
     const tooLong = page.scrollHeight > 1123 + 2;
     over.textContent = tooLong ? 'A4の1枚に収まっていません。文章を短くするか、「文字を小さく」を押してください。' : 'A4の1枚に収まっています。';
     over.classList.toggle('err', tooLong);
   };
   page.addEventListener('input', fit);
+  const zoomBtns = el('div', { class: 'actions' },
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoom = Math.max(0.5, zoom / 1.15); fit(); } }, '縮小'),
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoom = 1; fit(); } }, '画面に合わせる'),
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoom = Math.min(2.5, zoom * 1.15); fit(); } }, '拡大'));
   let small = false;
   const sizeBtn = el('button', { type: 'button', class: 'btn small' }, '文字を小さく');
   sizeBtn.addEventListener('click', () => { small = !small; page.classList.toggle('small', small); sizeBtn.textContent = small ? '文字を標準に' : '文字を小さく'; fit(); });
@@ -1261,25 +1554,29 @@ async function renderReport() {
     } catch (e) { lmsg.textContent = 'コピーできませんでした。文章を長押しして選び、コピーしてください。'; lmsg.classList.add('err'); }
   });
 
-  fill(view, 
+  const controls = el('div', { class: 'card' },
+    el('h2', null, 'A4の報告書'),
+    field('宛先', toInput),
+    el('p', { class: 'muted' }, '報告書の点線で囲まれた部分を押すと、その場で書き直せます。書き直した内容はアプリには保存されず、印刷にだけ使われます。'),
+    el('div', { class: 'actions' }, printBtn, sizeBtn), over, pmsg,
+    el('span', { style: 'font-size:14px;font-weight:600' }, '表示の大きさ'), zoomBtns);
+  const lineCard = el('div', { class: 'card' },
+    el('h2', null, 'LINEで送る文章'),
+    el('p', { class: 'muted' }, '日時・面談時間・担当・話し合ったテーマだけの短い文章です。面談内容の本文は入りません。送る前に、下の欄で書き直せます。'),
+    el('label', { class: 'choice' }, withFeel, '面談者の感触を入れる'),
+    el('label', { class: 'choice' }, withNote, '所感（自由記入）も入れる'),
+    lineArea,
+    el('div', { class: 'actions' }, lineBtn, copyBtn), lmsg);
+  fill(view,
     el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: r.id }) }, '← 記録に戻る'),
     el('h1', null, '報告書・LINE'),
     el('div', { class: 'notice' }, '報告書やLINEは、アプリの外に記録を出すものです。対象者が同意した範囲（' + r.scope_label + '）を超える相手に渡す場合は、事前にご本人の了承を得てください。印刷・送信・コピーは、管理者のログに残ります。'),
-    el('div', { class: 'card' },
-      el('h2', null, 'A4の報告書'),
-      field('宛先', toInput),
-      el('p', { class: 'muted' }, '下の報告書は、点線で囲まれた部分を押すとその場で書き直せます。書き直した内容はアプリには保存されず、印刷にだけ使われます。'),
-      el('div', { class: 'actions' }, printBtn, sizeBtn), over, pmsg),
-    wrap,
-    el('div', { class: 'card' },
-      el('h2', null, 'LINEで送る文章'),
-      el('p', { class: 'muted' }, '日時・面談時間・担当・話し合ったテーマだけの短い文章です。面談内容の本文は入りません。送る前に、下の欄で書き直せます。'),
-      el('label', { class: 'choice' }, withFeel, '面談者の感触を入れる'),
-      el('label', { class: 'choice' }, withNote, '所感（自由記入）も入れる'),
-      lineArea,
-      el('div', { class: 'actions' }, lineBtn, copyBtn), lmsg));
+    el('div', { class: 'report-layout' },
+      el('div', { class: 'report-main' }, wrap),
+      el('div', { class: 'report-side' }, controls, lineCard)));
   fit();
-  window.addEventListener('resize', fit, { once: true });
+  const onResize = () => { if (state.view === 'report') fit(); else window.removeEventListener('resize', onResize); };
+  window.addEventListener('resize', onResize);
 }
 
 // ---------- 集計 ----------
@@ -1303,7 +1600,7 @@ async function renderStats() {
   const to = el('input', { id: 'stTo', type: 'date', value: f.to });
   const office = select('stOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
   const run = () => { state.statsFilter = { from: from.value, to: to.value, office_id: office.value }; renderStats(); };
-  fill(view, 
+  fill(view,
     el('h1', null, '集計'),
     el('p', { class: 'muted' }, 'あなたが見られる面談記録だけで数えています。'),
     el('div', { class: 'card' },
@@ -1325,7 +1622,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   const t = r.total;
-  fill(result, 
+  fill(result,
     el('div', { class: 'stat-tiles' },
       [['面談の件数', t.records + '件'], ['面談した人数（延べ）', t.people + '人'], ['面談時間の合計', hm(t.minutes)],
         ['1件あたりの平均', t.records ? hm(Math.round(t.minutes / t.records)) : '―'], ['同時面談', t.groups + '件'], ['要フォローの記録', t.concern + '件']]
@@ -1348,7 +1645,7 @@ function renderAdmin() {
   const isAdmin = state.user.role === 'admin';
   const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
-  fill(view, 
+  fill(view,
     el('h1', null, '管理'),
     el('p', { class: 'muted' }, isAdmin ? 'この画面は管理者だけに表示されます（教育部には「見るだけの方の登録」だけが表示されます）。'
       : '理事・統括など、見るだけの方のGmailと、見られる事業所を登録します。登録・変更・停止はすべて管理者に記録されます。'),
