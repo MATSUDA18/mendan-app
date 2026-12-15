@@ -277,10 +277,18 @@ async function renderHome() {
   const recent = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const upcoming = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const todo = el('div', { class: 'list' });
+  // あいさつ（時間帯で変える）と、今日の予定の件数
+  const now = new Date();
+  const hr = now.getHours();
+  const hello = hr < 10 ? 'おはようございます' : hr < 18 ? 'こんにちは' : 'おつかれさまです';
+  const todayText = (now.getMonth() + 1) + '月' + now.getDate() + '日（' + '日月火水木金土'[now.getDay()] + '）';
+  const todaySub = el('div', { class: 'sub' }, todayText);
+  const hero = el('div', { class: 'hero' },
+    el('h1', null, hello + '、' + state.user.name.split(/\s/)[0] + 'さん'),
+    todaySub);
   fill(view,
-    el('div', { class: 'head-row' },
-      el('h1', null, 'ホーム'),
-      canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
+    hero,
+    canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
     el('div', { class: 'notice' }, '試験運用中です。同意画面ができるまでは、実際の面談記録ではなく仮のデータで試してください。'),
     todo,
     el('div', { class: 'card' }, el('h2', null, '最近の面談記録'), recent,
@@ -291,6 +299,9 @@ async function renderHome() {
   );
   try {
     const r = await api('home');
+    const ymd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const todayCount = (r.schedules || []).filter((x) => x.date === ymd).length;
+    todaySub.textContent = todayText + '　今日の面談予定 ' + todayCount + '件';
     const boxes = [];
     if (r.unconfirmed_count) boxes.push(el('div', { class: 'card' }, el('h2', null, 'まだ確認していない面談記録（' + r.unconfirmed_count + '件）'), ...r.unconfirmed.map(recCard)));
     if (r.issue_counts) {

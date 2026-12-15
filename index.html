@@ -109,6 +109,7 @@ dl.info dd{margin:0}
 @media print{
   body:not(.print-report){display:none !important}
   body.print-report{background:#fff}
+  body::before,body::after{display:none !important}
   body.print-report header.top,body.print-report #wm{display:none !important}
   body.print-report #view > *:not(.report-layout){display:none !important}
   body.print-report .report-side{display:none !important}
@@ -121,6 +122,22 @@ dl.info dd{margin:0}
   body.print-report .a4-edit{outline:none !important;background:none !important}
 }
 @page{size:A4;margin:15mm}
+/* ---- 背景の写真（草原） ---- */
+body{background:#eef3e6}
+body::before{content:"";position:fixed;inset:0;z-index:-2;background:url("bg.jpg") center 35%/cover no-repeat}
+body::after{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(246,245,241,0) 0,rgba(246,245,241,.15) 260px,rgba(246,245,241,.55) 70%,rgba(246,245,241,.7) 100%)}
+@media (min-aspect-ratio:4/5){body::before{background-image:url("bg-wide.jpg");background-position:center 40%}}
+.card,.rec,.row,.issue,.stat-tile,.table-box{background:rgba(255,255,255,.93);border-color:rgba(222,220,213,.7);box-shadow:0 2px 12px rgba(30,60,40,.08)}
+.card{border-radius:16px}
+.btn{border-radius:12px}
+header.top{background:rgba(36,86,80,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.notice{background:rgba(251,240,217,.95)}
+.hero{padding:28px 4px 10px;min-height:120px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;color:#fff;text-shadow:0 1px 3px rgba(20,40,30,.55),0 2px 16px rgba(20,40,30,.45)}
+.hero h1{font-size:28px;color:#fff;line-height:1.35}
+.hero .sub{font-size:16px;font-weight:600}
+section[data-screen="login"] .wrap,section[data-screen="enroll"] .wrap,section[data-screen="code"] .wrap{padding-top:48px}
+section[data-screen="login"] h1{color:#fff;text-shadow:0 1px 10px rgba(0,0,0,.45);font-size:28px}
+section[data-screen="login"] > .wrap > .muted{color:#1f2a28;background:rgba(255,255,255,.82);border-radius:12px;padding:10px 14px}
 .wrap.wide{max-width:1560px}
 @media (min-width:1024px){
   body{font-size:17px}
