@@ -34,6 +34,7 @@ const CONSENT_TEXT = [
   '同意の内容は、あとから変更・取り消しができます。教育部にお申し出ください。',
   '記録の保管期間：［法人で決めて記載］',
 ];
+const CONSENT_GROUP_TEXT = 'この面談は、複数の方と一緒に行う同時面談です。記録には他の参加者の発言も含まれるため、記録を見られるのは、参加者全員が選んだ範囲の重なる部分（いちばん狭い範囲）になります。';
 const state = {
   token: null, user: null, pending: null, secret: '', lastActive: Date.now(), view: 'home', adminTab: 'users',
   recordId: null, issueFilter: { status: '', office_id: '' }, search: { from: '', to: '', office_id: '', kind: '', name: '', keyword: '' }, offices: null,
@@ -180,7 +181,7 @@ function restartLogin(message) {
 
 function signOut(message, isErr) {
   if (state.locked) setLocked(false);
-  state.consent = null;
+  state.consents = null;
   state.consentDraft = null;
   const token = state.token;
   state.token = null;
@@ -206,7 +207,7 @@ function startApp() {
 function canWrite() { return state.user && WRITER_ROLES.includes(state.user.role); }
 
 function go(view, opts) {
-  if (state.locked && view !== 'consent' && view !== 'handback') return;   // 対象者が操作中は、他の画面に移れない
+  if (state.locked && view !== 'consent' && view !== 'handback' && view !== 'passNext') return;   // 対象者が操作中は、他の画面に移れない
   if (view === 'admin' && !canWrite()) view = 'home';
   if ((view === 'consentPrep' || view === 'consent') && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
@@ -217,7 +218,7 @@ function go(view, opts) {
     if (b.dataset.view === navKey) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  const renderers = { home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
+  const renderers = { home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
   (renderers[view] || renderHome)();
 }
 
@@ -235,6 +236,8 @@ function recCard(r) {
     el('div', { class: 'top' },
       el('span', { class: 'title' }, r.subject_name),
       el('span', { class: 'badge' }, r.kind),
+      r.participant_count > 1 ? el('span', { class: 'badge' }, '同時面談 ' + r.participant_count + '名') : null,
+      r.concern ? el('span', { class: 'badge warn' }, '要フォロー') : null,
       r.confirmed === false ? el('span', { class: 'badge warn' }, '未確認') : null,
       r.unread_comments ? el('span', { class: 'badge warn' }, '未読コメント ' + r.unread_comments) : null),
     el('div', { class: 'meta' }, heldText(r) + '　' + r.office_name + '　' + r.job),
@@ -359,6 +362,8 @@ async function renderRecordDetail() {
     view.replaceChildren(el('p', { class: 'msg err' }, e.message), el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, '一覧へ戻る'));
     return;
   }
+  const cleanup = state.afterSave ? el('div', { class: 'notice' }, el('strong', null, '保存しました。'), 'スマホの録音ファイルと、AIとの会話を削除してください。') : null;
+  state.afterSave = false;
   const scopeText = r.scope === 'custom' ? '選んだ人だけ（' + r.scope_member_names.join('、') + '）' : r.scope_label;
   const del = r.can_delete ? el('button', { type: 'button', class: 'btn danger' }, 'この記録を削除') : null;
   if (del) del.addEventListener('click', async () => {
@@ -367,6 +372,7 @@ async function renderRecordDetail() {
   });
   view.replaceChildren(
     el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('records') }, '← 面談記録の一覧へ'),
+    cleanup,
     el('div', { class: 'card' },
       el('div', { class: 'top', style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' },
         el('h1', null, r.subject_name), el('span', { class: 'badge' }, r.kind)),
@@ -377,13 +383,14 @@ async function renderRecordDetail() {
         el('div', null, el('dt', null, '担当'), el('dd', null, r.created_by_name)),
         el('div', null, el('dt', null, '次回面談予定日'), el('dd', null, r.next_date || '未定'))),
       el('div', { class: 'scope-box' }, el('strong', null, '共有範囲：' + scopeText), '（担当者と管理者は常に閲覧できます）'),
-      consentBox(r),
+
       el('h2', null, '面談内容'),
       el('div', { class: 'content' }, r.content || '（未入力）'),
       r.updated_at ? el('p', { class: 'muted' }, '最終更新：' + r.updated_at) : null,
       el('div', { class: 'actions' },
         r.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('recordForm', { id: r.id }) }, '編集する') : null,
         del)),
+    participantsBox(r),
     r.issues ? issuesCard(r) : null,
     r.reads ? readsCard(r) : null,
     r.comments ? commentsCard(r) : null);
@@ -547,41 +554,152 @@ function nowLocal() {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
+// AIに渡す指示文（貼り付けたときに、見出しごとに各欄へ振り分ける）
+const AI_PROMPT = [
+  '以下は職員面談の録音の文字起こしです。次の見出しの形で、日本語で整理してください。',
+  '・見出しは【】も含めて、そのまま使ってください。',
+  '・分からない項目は「不明」と書いてください。',
+  '・人の名前は書かず、「対象者」（複数の場合は「参加者A」「参加者B」）と書いてください。',
+  '・話に出ていない内容を、推測で足さないでください。',
+  '',
+  '【面談の種類】フォローアップ面談／新入職員面談／役職者面談 のどれか1つ',
+  '【面談時間】分の数字だけ（例：30）',
+  '【面談内容】要点を箇条書きで',
+  '【課題】1行に1つ。なければ「なし」',
+  '【次回面談予定日】話に出ていれば日付（例：2027年1月20日）。なければ「なし」',
+  '',
+  '――ここから文字起こし――',
+].join('\n');
+
+const GUIDE = {
+  iphone: [
+    '「ボイスメモ」で面談を録音します（画面を消しても止まりません）。',
+    '録音を選び「…」→「文字起こしを表示」を開き、文字を長押しして「すべてを選択」→「コピー」します。',
+    'AIアプリ（ChatGPT・Claude・Geminiなど。学習に使う設定はオフ）を開き、下の「指示文をコピー」で指示文を貼り付け、続けて文字起こしを貼り付けて送ります。',
+    'AIの返事をすべてコピーし、下の欄に貼り付けて「各欄に振り分ける」を押します。',
+    '内容を確認して保存したら、ボイスメモの録音と、AIとの会話を削除します。',
+  ],
+  android: [
+    '標準の録音アプリ（「レコーダー」「ボイスレコーダー」など。機種で名前が違います）で録音します。',
+    '文字起こし機能があれば、文字にしてコピーします。ない場合は、AIアプリ（学習に使う設定はオフ）に録音ファイルを渡します。',
+    'AIアプリに、下の「指示文をコピー」で指示文を貼り付け、続けて文字起こし（または録音ファイル）を渡して送ります。',
+    'AIの返事をすべてコピーし、下の欄に貼り付けて「各欄に振り分ける」を押します。',
+    '内容を確認して保存したら、録音ファイルと、AIとの会話を削除します。',
+  ],
+};
+
+function applyDict(text, dict) {
+  let out = text;
+  for (const d of [...dict].sort((a, b) => b.wrong.length - a.wrong.length)) out = out.split(d.wrong).join(d.right);
+  return out;
+}
+
+// AIの返事を見出しごとに分ける
+function parseAi(text, heldRaw) {
+  const parts = {};
+  const re = /【([^】]+)】/g;
+  let m, last = null, lastEnd = 0;
+  while ((m = re.exec(text))) {
+    if (last) parts[last] = text.slice(lastEnd, m.index).trim();
+    last = m[1].trim(); lastEnd = re.lastIndex;
+  }
+  if (last) parts[last] = text.slice(lastEnd).trim();
+  const get = (k) => { for (const key of Object.keys(parts)) if (key.indexOf(k) >= 0) return parts[key]; return ''; };
+  const none = (v) => !v || /^(不明|なし|特になし|ない)$/.test(v.replace(/[。．\s]/g, ''));
+  const out = { found: Object.keys(parts).length };
+  const kind = get('種類');
+  out.kind = KINDS.find((k) => kind.indexOf(k) >= 0) || '';
+  const dur = get('時間').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  const dm = /(\d{1,3})/.exec(dur);
+  out.duration = dm && !none(dur) ? Number(dm[1]) : 0;
+  out.content = none(get('面談内容')) ? '' : get('面談内容');
+  out.issues = none(get('課題')) ? [] : get('課題').split(/\n/).map((l) => l.replace(/^\s*([・\-\*●○■□]|\d+[\.\)．、]|[①-⑳])\s*/, '').trim()).filter((l) => l && !none(l));
+  const nx = get('次回').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  out.next = '';
+  if (!none(nx)) {
+    const p2 = (n) => String(n).padStart(2, '0');
+    const baseY = Number((heldRaw || '').slice(0, 4)) || new Date().getFullYear();
+    const baseM = Number((heldRaw || '').slice(5, 7)) || (new Date().getMonth() + 1);
+    let y, mo, d;
+    let mm = /(\d{4})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/.exec(nx);
+    if (mm) { y = +mm[1]; mo = +mm[2]; d = +mm[3]; }
+    else if ((mm = /(\d{1,2})\s*[月\/]\s*(\d{1,2})/.exec(nx))) { mo = +mm[1]; d = +mm[2]; y = mo < baseM ? baseY + 1 : baseY; }
+    if (y && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) out.next = y + '-' + p2(mo) + '-' + p2(d);
+  }
+  out.transcript = get('文字起こし');
+  return out;
+}
+
+function participantEditor(p, i, total, feelOpts) {
+  const pre = 'p' + i + '_';
+  const overall = el('div', { class: 'chips', role: 'group', 'aria-label': '全体の感触' });
+  let ov = p.overall || '';
+  const ovBtns = feelOpts.feel_overall.map((v) => el('button', { type: 'button', 'aria-pressed': String(v === ov) }, v));
+  ovBtns.forEach((b, k) => b.addEventListener('click', () => {
+    ov = ov === feelOpts.feel_overall[k] ? '' : feelOpts.feel_overall[k];
+    ovBtns.forEach((x, j) => x.setAttribute('aria-pressed', String(feelOpts.feel_overall[j] === ov)));
+  }));
+  overall.append(...ovBtns);
+  const feelBox = el('div', { class: 'member-grid', style: 'padding-left:0' }, feelOpts.feelings.map((f) =>
+    el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: pre + 'feel', value: f, checked: (p.feelings || []).includes(f) }), f)));
+  const note = el('textarea', { id: pre + 'note', maxlength: '2000', style: 'min-height:90px' });
+  note.value = p.note || '';
+  const jobSel = select(pre + 'job', JOBS, p.job, '選んでください');
+  const box = el('div', { class: 'card', style: 'padding:14px;gap:10px' },
+    total > 1 ? el('h3', null, '参加者' + (i + 1) + '：' + p.name) : null,
+    field('職種', jobSel),
+    el('details', { open: !!(p.overall || (p.feelings || []).length || p.note) },
+      el('summary', { style: 'cursor:pointer;font-weight:700;padding:6px 0' }, '面談者の感触（面談のあとに記入）'),
+      el('div', { style: 'display:flex;flex-direction:column;gap:10px;padding-top:6px' },
+        el('span', { style: 'font-size:14px;font-weight:600' }, '全体の感触'), overall,
+        el('span', { style: 'font-size:14px;font-weight:600' }, '気づいたこと（あてはまるものをすべて）'), feelBox,
+        field('所感（自由に記入）', note))));
+  box.value = () => ({ job: jobSel.value, overall: ov, feelings: [...feelBox.querySelectorAll('input:checked')].map((x) => x.value), note: note.value });
+  return box;
+}
+
 async function renderRecordForm() {
   const view = $('view');
   view.replaceChildren(el('p', { class: 'muted' }, '読み込み中…'));
   const editing = !!state.recordId;
-  if (!editing && !state.consent) { go('consentPrep'); return; }   // 新しい記録は、先に同意が必要
-  const nc = state.consent;
-  let rec = editing ? null : { held_raw: nowLocal(), duration_min: 0, office_id: nc.office_id, office_name: nc.office_name, subject_name: nc.subject_name,
-    job: '', kind: '', content: '', next_raw: '', scope: nc.scope, scope_label: nc.scope_label, scope_members: nc.scope_members, recording: nc.recording, ai_ok: nc.ai_ok };
-  let offices, members;
+  if (!editing && !(state.consents && state.consents.length)) { go('consentPrep'); return; }   // 新しい記録は、先に同意が必要
+  let rec, offices, members, feelOpts, dict = [];
   try {
-    [offices, members] = await Promise.all([loadOffices(), api('members').then((x) => x.members)]);
+    [offices, members, feelOpts] = await Promise.all([loadOffices(), api('members').then((x) => x.members), api('options')]);
+    dict = await api('dictList').then((x) => x.items).catch(() => []);
     if (editing) rec = (await api('getRecord', { id: state.recordId })).record;
   } catch (e) {
     view.replaceChildren(el('p', { class: 'msg err' }, e.message));
     return;
   }
-  // 編集中の記録の事業所が非表示になっていても選べるようにする
-  if (editing && rec.office_id && !offices.some((o) => o.id === rec.office_id)) offices = offices.concat([{ id: rec.office_id, name: rec.office_name + '（非表示）' }]);
-  const locked = !editing || !!rec.consent;   // 同意がある記録は、対象者・事業所・共有範囲を同意のとおりに固定
+  if (!editing) {
+    const cs = state.consents;
+    rec = {
+      held_raw: nowLocal(), duration_min: 0, office_id: cs[0].office_id, office_name: cs[0].office_name, kind: '', content: '', next_raw: '',
+      participants: cs.map((c) => ({ name: c.subject_name, job: '', overall: '', feelings: [], note: '', consent: { recording: c.recording, ai_ok: c.ai_ok }, scope_label: c.scope_label })),
+    };
+    rec.scope_label = cs.length > 1 ? '同時面談（参加者全員の同意が重なる範囲）' : cs[0].scope_label;
+  }
+  const parts = rec.participants || [];
+  const legacy = editing && parts.length === 1 && !parts[0].consent;   // 同意を取る前に登録した記録
+  if (legacy && rec.office_id && !offices.some((o) => o.id === rec.office_id)) offices = offices.concat([{ id: rec.office_id, name: rec.office_name + '（非表示）' }]);
+  const noRec = parts.some((p) => p.consent && p.consent.recording === false);
+  const noAi = parts.some((p) => p.consent && p.consent.ai_ok === false);
 
+  // 共有範囲（古い記録だけ選べる）
   const memberBox = el('div', { class: 'member-grid', hidden: rec.scope !== 'custom' });
   function drawMembers() {
     const officeId = $('fOffice') ? $('fOffice').value : rec.office_id;
-    const checked = new Set([...memberBox.querySelectorAll('input:checked')].map((x) => x.value).concat(memberBox.dataset.init ? [] : rec.scope_members));
+    const checked = new Set([...memberBox.querySelectorAll('input:checked')].map((x) => x.value).concat(memberBox.dataset.init ? [] : (rec.scope_members || [])));
     memberBox.dataset.init = '1';
     const list = members.filter((m) => m.email !== state.user.email && (m.allOffices || m.offices.includes(officeId)));
     memberBox.replaceChildren(...(list.length ? list.map((m) =>
-      el('label', { class: 'choice' },
-        el('input', { type: 'checkbox', name: 'member', value: m.email, checked: checked.has(m.email) }),
-        m.name + '（' + m.roleLabel + '）')) : [el('p', { class: 'muted' }, officeId ? 'この事業所を見られる人がいません。' : '先に事業所を選んでください。')]));
+      el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'member', value: m.email, checked: checked.has(m.email) }), m.name + '（' + m.roleLabel + '）'))
+      : [el('p', { class: 'muted' }, officeId ? 'この事業所を見られる人がいません。' : '先に事業所を選んでください。')]));
   }
   const scopeChoices = el('div', { class: 'choices' }, SCOPES.map(([key, label, note]) => {
-    const input = el('input', { type: 'radio', name: 'scope', value: key, checked: rec.scope === key, required: true });
-    return el('label', { class: 'choice' + (rec.scope === key ? ' on' : '') }, input,
-      el('span', null, el('strong', null, label), el('br'), el('span', { class: 'muted' }, note)));
+    const input = el('input', { type: 'radio', name: 'scope', value: key, checked: rec.scope === key });
+    return el('label', { class: 'choice' + (rec.scope === key ? ' on' : '') }, input, el('span', null, el('strong', null, label), el('br'), el('span', { class: 'muted' }, note)));
   }));
   scopeChoices.addEventListener('change', () => {
     const v = (scopeChoices.querySelector('input:checked') || {}).value;
@@ -599,8 +717,7 @@ async function renderRecordForm() {
   const chipBtns = PRESETS.map((m) => el('button', { type: 'button', 'data-min': String(m) }, m + '分')).concat([el('button', { type: 'button', 'data-min': 'other' }, 'その他')]);
   chips.append(...chipBtns);
   function drawDuration(usingOther) {
-    const isPreset = PRESETS.includes(duration);
-    const showOther = usingOther || (duration > 0 && !isPreset);
+    const showOther = usingOther || (duration > 0 && !PRESETS.includes(duration));
     for (const b of chipBtns) b.setAttribute('aria-pressed', String(b.dataset.min === 'other' ? showOther : !showOther && Number(b.dataset.min) === duration));
     otherBox.hidden = !showOther;
     const held = $('fHeld') ? $('fHeld').value : rec.held_raw;
@@ -611,106 +728,192 @@ async function renderRecordForm() {
       endText.textContent = m[1] + ':' + m[2] + '〜' + p(Math.floor(t / 60) % 24) + ':' + p(t % 60) + '（' + duration + '分）';
     } else endText.textContent = duration > 0 ? duration + '分' : '面談時間を選んでください。';
   }
+  function setDuration(n) {
+    duration = n;
+    if (n > 0 && !PRESETS.includes(n)) other.value = String(n); else other.value = '';
+    drawDuration(n > 0 && !PRESETS.includes(n));
+  }
   for (const b of chipBtns) b.addEventListener('click', () => {
     if (b.dataset.min === 'other') { duration = Number(other.value) || 0; drawDuration(true); other.focus(); }
     else { duration = Number(b.dataset.min); other.value = ''; drawDuration(false); }
   });
   other.addEventListener('input', () => { duration = Math.round(Number(other.value)) || 0; drawDuration(true); });
   if (duration > 0 && !PRESETS.includes(duration)) other.value = String(duration);
-  const durationField = el('div', { class: 'field' },
-    el('span', { style: 'font-size:14px;font-weight:600' }, '面談時間'), chips, otherBox, endText);
+
+  const editors = parts.map((p, i) => participantEditor(p, i, parts.length, feelOpts));
+  const contentArea = el('textarea', { id: 'fContent', maxlength: '20000' });
+  contentArea.value = rec.content || '';
+  const kindSel = select('fKind', KINDS, rec.kind, '選んでください');
+  const nextInput = el('input', { id: 'fNext', type: 'date', value: rec.next_raw || '' });
+
+  // ---- AIの結果を貼り付けて振り分ける ----
+  const issueCands = el('div', { class: 'list' });
+  let pasteBox = null;
+  if (!noAi) {
+    let os = /Android/i.test(navigator.userAgent) ? 'android' : 'iphone';
+    const steps = el('ol', { class: 'steps' });
+    const osBtns = [['iphone', 'iPhone'], ['android', 'Android']].map(([k, label]) => el('button', { type: 'button' }, label));
+    const drawSteps = () => {
+      osBtns.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'iphone' : 'android') === os)));
+      steps.replaceChildren(...GUIDE[os].map((t) => el('li', null, t)));
+    };
+    osBtns.forEach((b, i) => b.addEventListener('click', () => { os = i === 0 ? 'iphone' : 'android'; drawSteps(); }));
+    drawSteps();
+    const copyBtn = el('button', { type: 'button', class: 'btn' }, '指示文をコピー');
+    const copyMsg = el('p', { class: 'msg', role: 'status' });
+    copyBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(AI_PROMPT); copyMsg.textContent = 'コピーしました。AIアプリに貼り付けてください。'; copyMsg.classList.remove('err'); }
+      catch (e) { copyMsg.textContent = 'コピーできませんでした。'; copyMsg.classList.add('err'); }
+    });
+    const paste = el('textarea', { id: 'fPaste', style: 'min-height:160px', placeholder: 'ここにAIの返事を貼り付け' });
+    const parseMsg = el('p', { class: 'msg', role: 'status' });
+    const transcript = el('div', { class: 'content', style: 'font-size:14px' });
+    const transBox = el('details', { hidden: true }, el('summary', { style: 'cursor:pointer' }, '文字起こし（参考。保存されません）'), transcript);
+    const parseBtn = el('button', { type: 'button', class: 'btn primary' }, '各欄に振り分ける');
+    parseBtn.addEventListener('click', () => {
+      const text = applyDict(paste.value, dict);
+      paste.value = text;
+      const r = parseAi(text, $('fHeld').value);
+      if (!r.found) { parseMsg.textContent = '【面談内容】などの見出しが見つかりませんでした。AIの返事をそのまま貼り付けてください。'; parseMsg.classList.add('err'); return; }
+      const filled = [];
+      if (r.kind) { kindSel.value = r.kind; filled.push('面談の種類'); }
+      if (r.duration > 0 && r.duration <= 600) { setDuration(r.duration); filled.push('面談時間'); }
+      if (r.content) { contentArea.value = r.content; filled.push('面談内容'); }
+      if (r.next) { nextInput.value = r.next; filled.push('次回面談予定日'); }
+      issueCands.replaceChildren(...r.issues.map((t) => el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'newIssue', value: t, checked: true }), t)));
+      if (r.issues.length) filled.push('課題の候補' + r.issues.length + '件');
+      transcript.textContent = r.transcript;
+      transBox.hidden = !r.transcript;
+      parseMsg.classList.remove('err');
+      parseMsg.textContent = filled.length ? filled.join('・') + 'を入れました。必ず内容を確認・修正してから保存してください。' : '入れられる項目がありませんでした。';
+    });
+    // 選んだ文字を、用語辞書に登録
+    const dictBtn = el('button', { type: 'button', class: 'btn small' }, '選んだ文字を辞書に登録');
+    dictBtn.addEventListener('click', async () => {
+      const wrong = paste.value.slice(paste.selectionStart, paste.selectionEnd).trim();
+      if (!wrong) { parseMsg.textContent = '貼り付け欄で、間違っている文字を選んでから押してください。'; parseMsg.classList.add('err'); return; }
+      const right = window.prompt('「' + wrong + '」の正しい書き方（手書き入力も使えます）', '');
+      if (!right || !right.trim()) return;
+      try {
+        await api('dictAdd', { wrong, right: right.trim() });
+        dict = dict.filter((x) => x.wrong !== wrong).concat([{ wrong, right: right.trim() }]);
+        paste.value = applyDict(paste.value, dict);
+        parseMsg.classList.remove('err');
+        parseMsg.textContent = '「' + wrong + '」→「' + right.trim() + '」を辞書に登録しました。次回からも自動で直ります。';
+      } catch (e) { parseMsg.textContent = e.message; parseMsg.classList.add('err'); }
+    });
+    pasteBox = el('details', { class: 'card', open: !editing },
+      el('summary', { style: 'cursor:pointer;font-weight:700;font-size:17px' }, 'AIで整理した結果を貼り付けて入力する'),
+      el('div', { style: 'display:flex;flex-direction:column;gap:12px;padding-top:10px' },
+        el('div', { class: 'chips', role: 'group', 'aria-label': 'スマホの種類' }, osBtns), steps,
+        el('div', { class: 'actions' }, copyBtn), copyMsg,
+        noRec ? el('p', { class: 'notice' }, '録音しない同意の方がいます。録音はせず、メモをもとにAIで整理する場合だけ使ってください。') : null,
+        field('AIの返事', paste), el('div', { class: 'actions' }, parseBtn, dictBtn), parseMsg, transBox));
+  }
 
   const form = el('form', { class: 'card' },
     el('div', { class: 'grid' },
       field('面談実施日時', el('input', { id: 'fHeld', type: 'datetime-local', value: rec.held_raw, required: true }))),
-    durationField,
+    el('div', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, '面談時間'), chips, otherBox, endText),
     el('div', { class: 'grid' },
-      field('事業所', locked ? el('input', { id: 'fOfficeShow', value: rec.office_name, readonly: true })
-        : select('fOffice', offices.map((o) => [o.id, o.name]), rec.office_id, '選んでください')),
-      field('対象者氏名', el('input', { id: 'fName', value: rec.subject_name, maxlength: '50', required: true, autocomplete: 'off', readonly: locked })),
-      field('職種', select('fJob', JOBS, rec.job, '選んでください')),
-      field('面談の種類', select('fKind', KINDS, rec.kind, '選んでください')),
-      field('次回面談予定日（未定なら空欄）', el('input', { id: 'fNext', type: 'date', value: rec.next_raw }))),
-    field('面談内容', el('textarea', { id: 'fContent', maxlength: '20000' })),
-    locked
-      ? el('div', { class: 'scope-box' },
-        el('strong', null, '共有範囲：' + (rec.scope_label || '') ), '（対象者の同意で決まっています。変える場合は、記録の画面から「同意を取り直す」を押してください）',
-        rec.recording === false ? el('div', { style: 'margin-top:6px;font-weight:700' }, '録音：なし（面談内容は手で入力してください）') : null,
-        rec.ai_ok === false ? el('div', { style: 'margin-top:6px;font-weight:700' }, 'AIでの整理：なし') : null)
-      : el('fieldset', { style: 'border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px' },
+      field('事業所', legacy ? select('fOffice', offices.map((o) => [o.id, o.name]), rec.office_id, '選んでください')
+        : el('input', { id: 'fOfficeShow', value: rec.office_name, readonly: true })),
+      legacy ? field('対象者氏名', el('input', { id: 'fName', value: parts[0].name, maxlength: '50', required: true, autocomplete: 'off' })) : null,
+      field('面談の種類', kindSel),
+      field('次回面談予定日（未定なら空欄）', nextInput)),
+    el('h2', null, parts.length > 1 ? '参加者（' + parts.length + '名・同時面談）' : '対象者' + (legacy ? '' : '：' + parts[0].name)),
+    ...editors,
+    field('面談内容' + (parts.length > 1 ? '（全体）' : ''), contentArea),
+    el('div', { class: 'field', hidden: false }, el('span', { style: 'font-size:14px;font-weight:600' }, '課題の候補（チェックしたものを、保存と同時に課題一覧に登録します）'), issueCands),
+    legacy
+      ? el('fieldset', { style: 'border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px' },
         el('legend', { style: 'font-size:14px;font-weight:600;padding:0 0 8px' }, '共有範囲（同意を取る前に登録した記録のため、ここで選びます）'),
-        scopeChoices, memberBox,
-        el('p', { class: 'muted' }, 'どの範囲を選んでも、担当者（あなた）と管理者は閲覧できます。理事・統括の方は、この記録の事業所を担当している方にだけ表示されます。')),
+        scopeChoices, memberBox)
+      : el('div', { class: 'scope-box' }, el('strong', null, '共有範囲：' + (rec.scope_label || '')), '（対象者の同意で決まっています。変える場合は、記録の画面から同意を取り直してください）',
+        noRec ? el('div', { style: 'margin-top:6px;font-weight:700' }, '録音：しない（同意していない方がいます）') : null,
+        noAi ? el('div', { style: 'margin-top:6px;font-weight:700' }, 'AIでの整理：しない（同意していない方がいます）') : null),
     el('div', { class: 'actions' },
       el('button', { type: 'submit', class: 'btn primary' }, editing ? '変更を保存する' : '登録する'),
       el('button', { type: 'button', class: 'btn', onclick: () => (editing ? go('recordDetail', { id: rec.id }) : go('home')) }, editing ? 'やめる' : 'あとで入力する')),
     editing ? null : el('p', { class: 'muted' }, '「あとで入力する」を押した場合は、ホームの「面談を始める」から、この同意の続きを入力できます（アプリを閉じたりログアウトしたりすると、同意を取り直しになります）。'),
     el('p', { id: 'fMsg', class: 'msg', role: 'status' }));
-  form.querySelector('#fContent').value = rec.content;
-  view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), form);
-  if (!locked) {
-    drawMembers();
-    $('fOffice').addEventListener('change', drawMembers);
-  }
+  if (issueCands.childElementCount === 0) issueCands.append(el('p', { class: 'muted' }, 'AIの返事を振り分けると、ここに課題の候補が出ます。記録の画面からも追加できます。'));
+
+  view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), pasteBox, form);
+  if (legacy) { drawMembers(); $('fOffice').addEventListener('change', drawMembers); }
   drawDuration(false);
   $('fHeld').addEventListener('input', () => drawDuration(!otherBox.hidden));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const scope = (form.querySelector('input[name=scope]:checked') || {}).value || '';
     const data = {
       id: editing ? rec.id : '',
-      consent_id: editing ? '' : nc.id,
-      held_at: $('fHeld').value, duration_min: duration, office_id: locked ? rec.office_id : $('fOffice').value, subject_name: $('fName').value.trim(),
-      job: $('fJob').value, kind: $('fKind').value, next_date: $('fNext').value, content: $('fContent').value,
-      scope, scope_members: [...form.querySelectorAll('input[name=member]:checked')].map((x) => x.value),
+      consent_ids: editing ? [] : state.consents.map((c) => c.id),
+      held_at: $('fHeld').value, duration_min: duration, kind: kindSel.value, next_date: nextInput.value, content: contentArea.value,
+      participants: editors.map((e) => e.value()),
+      new_issues: [...form.querySelectorAll('input[name=newIssue]:checked')].map((x) => x.value),
     };
+    if (legacy) {
+      data.office_id = $('fOffice').value; data.subject_name = $('fName').value.trim();
+      data.scope = (form.querySelector('input[name=scope]:checked') || {}).value || '';
+      data.scope_members = [...form.querySelectorAll('input[name=member]:checked')].map((x) => x.value);
+    }
     const btn = ev.submitter || form.querySelector('[type=submit]');
     btn.disabled = true;
     setMsg('fMsg', '保存しています…');
     try {
       const r = await api('saveRecord', { record: data });
-      if (!editing) state.consent = null;
+      if (!editing) state.consents = null;
+      state.afterSave = !!(pasteBox && $('fPaste') && $('fPaste').value.trim());
       go('recordDetail', { id: r.id });
     } catch (e) {
       setMsg('fMsg', e.message, true);
       btn.disabled = false;
     }
   });
-
 }
 
 // ---------- 同意 ----------
-function consentBox(r) {
-  if (r.consent === undefined) return null;          // サーバーが古い場合
-  if (!r.consent) {
-    return el('div', { class: 'notice' }, '同意の記録はありません（同意画面ができる前に登録した記録です）。',
-      r.can_edit ? el('div', { class: 'actions', style: 'margin-top:8px' },
-        el('button', { type: 'button', class: 'btn small primary', onclick: () => startReconsent(r) }, '同意を取る')) : null);
+function participantsBox(r) {
+  if (!r.participants) return null;                    // サーバーが古い場合
+  const many = r.participants.length > 1;
+  const box = el('div', { class: 'card' }, el('h2', null, many ? '参加者（' + r.participants.length + '名・同時面談）' : '対象者・同意・面談者の感触'));
+  for (const p of r.participants) {
+    const c = p.consent;
+    const card = el('div', { class: 'scope-box', style: 'display:flex;flex-direction:column;gap:6px' },
+      el('div', null, el('strong', { style: 'font-size:16px' }, p.name), p.job ? '　' + p.job : ''));
+    if (c) {
+      const st = c.status === 'withdrawn' ? '取り消し済み（' + c.withdrawn_at + '）' : '署名済み';
+      card.append(el('div', null, '同意：' + st + '　' + c.signed_at + '　（取得：' + c.taken_by_name + '）'),
+        el('div', null, '録音：' + (c.recording ? 'してよい' : 'しない') + '　／　AIでの整理：' + (c.ai_ok ? 'してよい' : 'しない') +
+          '　／　見てよい人：' + (p.scope === 'custom' ? '選んだ人だけ（' + p.member_names.join('、') + '）' : p.scope_label)));
+      if (c.signature) card.append(el('img', { src: c.signature, alt: p.name + 'さんの署名', style: 'max-width:260px;width:100%;background:#fff;border:1px solid #dedcd5;border-radius:8px' }));
+    } else {
+      card.append(el('div', { class: 'muted' }, '同意の記録はありません（同意画面ができる前に登録した記録です）。'));
+    }
+    if (p.overall || p.feelings.length || p.note) {
+      card.append(el('div', { style: 'margin-top:4px' }, el('strong', null, '面談者の感触：'), p.overall ? el('span', { class: 'badge' + (p.overall === '気になる' ? ' warn' : '') }, p.overall) : null),
+        p.feelings.length ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, p.feelings.map((f) => el('span', { class: 'badge' }, f))) : null,
+        p.note ? el('div', { class: 'content', style: 'font-size:15px' }, p.note) : null);
+    }
+    if (r.can_edit) {
+      const again = el('button', { type: 'button', class: 'btn small', onclick: () => startReconsent(r, p) }, c ? '同意を取り直す' : '同意を取る');
+      const withdraw = c && c.status === 'active' ? el('button', { type: 'button', class: 'btn small danger' }, '同意の取り消し') : null;
+      if (withdraw) withdraw.addEventListener('click', async () => {
+        const msg = many ? p.name + 'さんの同意を取り消しますか？同時面談のため、この記録全体が担当者と管理者だけが見られる状態になります。'
+          : '同意を取り消しますか？この記録は、担当者と管理者だけが見られる状態になります。';
+        if (!window.confirm(msg)) return;
+        try { await api('withdrawConsent', { record_id: r.id, participant_index: p.index }); renderRecordDetail(); } catch (e) { window.alert(e.message); }
+      });
+      card.append(el('div', { class: 'actions' }, again, withdraw));
+    }
+    box.append(card);
   }
-  const c = r.consent;
-  const st = c.status === 'withdrawn' ? '取り消し済み（' + c.withdrawn_at + '）' : '署名済み';
-  const box = el('div', { class: 'scope-box', style: 'display:flex;flex-direction:column;gap:6px' },
-    el('div', null, el('strong', null, '同意：' + st), '　' + c.signed_at + '　（取得：' + c.taken_by_name + '）'),
-    el('div', null, '録音：' + (c.recording ? 'してよい' : 'しない') + '　／　AIでの整理：' + (c.ai_ok ? 'してよい' : 'しない')));
-  if (c.signature) {
-    box.append(el('div', { class: 'muted' }, '署名（' + c.signer_name + '）　※署名は担当者と管理者だけに表示されます'),
-      el('img', { src: c.signature, alt: c.signer_name + 'さんの署名', style: 'max-width:300px;width:100%;background:#fff;border:1px solid #dedcd5;border-radius:8px' }));
-  }
-  if (r.can_edit) {
-    const again = el('button', { type: 'button', class: 'btn small', onclick: () => startReconsent(r) }, '同意を取り直す');
-    const withdraw = c.status === 'active' ? el('button', { type: 'button', class: 'btn small danger' }, '同意の取り消し') : null;
-    if (withdraw) withdraw.addEventListener('click', async () => {
-      if (!window.confirm('同意を取り消しますか？この記録は、担当者と管理者だけが見られる状態になります。')) return;
-      try { await api('withdrawConsent', { record_id: r.id }); renderRecordDetail(); } catch (e) { window.alert(e.message); }
-    });
-    box.append(el('div', { class: 'actions' }, again, withdraw),
-      el('p', { class: 'muted', style: 'margin:0' }, '対象者から変更・取り消しの申し出があったときに使います。取り直すと、共有範囲は新しい同意のとおりに変わります。'));
-  }
+  if (r.can_edit) box.append(el('p', { class: 'muted' }, '署名は担当者と管理者だけに表示されます。対象者から変更・取り消しの申し出があったときは、その方の「同意を取り直す」「同意の取り消し」を使ってください。'));
   return box;
 }
 
-function startReconsent(r) {
-  state.consentDraft = { record_id: r.id, office_id: r.office_id, office_name: r.office_name, subject_name: r.subject_name };
+function startReconsent(r, p) {
+  state.consentDraft = { record_id: r.id, participant_index: p.index, office_id: r.office_id, office_name: r.office_name, names: [p.name], index: 0, done: [] };
   go('consent');
 }
 
@@ -718,25 +921,43 @@ async function renderConsentPrep() {
   const view = $('view');
   let offices = [];
   try { offices = await loadOffices(); } catch (e) { view.replaceChildren(el('p', { class: 'msg err' }, e.message)); return; }
-  const resume = state.consent ? el('div', { class: 'notice' },
-    el('div', null, '入力の途中の同意があります：' + state.consent.subject_name + ' さん（' + state.consent.office_name + '）'),
+  const resume = state.consents && state.consents.length ? el('div', { class: 'notice' },
+    el('div', null, '入力の途中の同意があります：' + state.consents.map((c) => c.subject_name).join('・') + ' さん（' + state.consents[0].office_name + '）'),
     el('div', { class: 'actions', style: 'margin-top:8px' },
       el('button', { type: 'button', class: 'btn small primary', onclick: () => go('recordForm', { id: null }) }, 'この同意で記録を入力する'))) : null;
+  const nameList = el('div', { class: 'list' });
+  const addName = (v) => {
+    if (nameList.childElementCount >= 6) return;
+    const n = nameList.childElementCount + 1;
+    const input = el('input', { maxlength: '50', autocomplete: 'off', value: v || '', 'aria-label': '参加者' + n + 'の氏名' });
+    const del = el('button', { type: 'button', class: 'btn small', 'aria-label': '参加者' + n + 'を削除' }, '削除');
+    const row = el('div', { style: 'display:flex;gap:8px;align-items:center' }, el('span', { style: 'min-width:3.5em;font-size:14px' }, n + '人目'), input, del);
+    del.addEventListener('click', () => { if (nameList.childElementCount > 1) { row.remove(); renumber(); } });
+    nameList.append(row);
+    renumber();
+  };
+  const renumber = () => {
+    [...nameList.children].forEach((row, i) => { row.firstChild.textContent = (i + 1) + '人目'; });
+    addBtn.hidden = nameList.childElementCount >= 6;
+  };
+  const addBtn = el('button', { type: 'button', class: 'btn small' }, '＋ 参加者を追加（同時面談・6名まで）');
+  addBtn.addEventListener('click', () => addName(''));
   const form = el('form', { class: 'card' },
-    el('p', null, '面談の前に、対象者の方に同意をいただきます。まず担当者が次の2つを入れてから、端末を対象者の方に渡してください。'),
-    el('div', { class: 'grid' },
-      field('事業所', select('cpOffice', offices.map((o) => [o.id, o.name]), '', '選んでください')),
-      field('対象者氏名', el('input', { id: 'cpName', maxlength: '50', required: true, autocomplete: 'off' }))),
+    el('p', null, '面談の前に、対象者の方に同意をいただきます。まず担当者が事業所と対象者の氏名を入れてから、端末を対象者の方に渡してください。'),
+    field('事業所', select('cpOffice', offices.map((o) => [o.id, o.name]), '', '選んでください')),
+    el('div', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, '対象者氏名（同時面談の場合は全員）'), nameList, addBtn),
     el('button', { type: 'submit', class: 'btn primary' }, '同意画面を開いて、対象者に渡す'),
     el('p', { id: 'cpMsg', class: 'msg', role: 'status' }),
-    el('p', { class: 'muted' }, '同意画面を開いている間は、他の画面には移れません。端末を戻してもらったら、担当者の6桁コード（Google Authenticator）を入力して戻ります。'));
+    el('p', { class: 'muted' }, '同時面談では、1人ずつ順番に同意していただきます。同意画面を開いている間は、他の画面には移れません。全員が終わったら、担当者の6桁コード（Google Authenticator）を入力して戻ります。'));
+  addName('');
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const officeId = $('cpOffice').value;
-    const name = $('cpName').value.trim();
-    if (!officeId || !name) { setMsg('cpMsg', '事業所と対象者氏名を入れてください。', true); return; }
+    const names = [...nameList.querySelectorAll('input')].map((x) => x.value.trim()).filter(Boolean);
+    if (!officeId || !names.length) { setMsg('cpMsg', '事業所と対象者氏名を入れてください。', true); return; }
+    if (new Set(names).size !== names.length) { setMsg('cpMsg', '同じ氏名が重なっています。', true); return; }
     const o = offices.find((x) => x.id === officeId);
-    state.consentDraft = { record_id: '', office_id: officeId, office_name: o ? o.name : '', subject_name: name };
+    state.consentDraft = { record_id: '', office_id: officeId, office_name: o ? o.name : '', names, index: 0, done: [] };
     go('consent');
   });
   view.replaceChildren(el('h1', null, '面談を始める'), resume, form);
@@ -754,9 +975,12 @@ async function renderConsent() {
   let members = [];
   try { members = (await api('members')).members; } catch (e) { view.replaceChildren(el('p', { class: 'msg err' }, e.message)); return; }
   setLocked(true);
+  window.scrollTo(0, 0);
+  const name = d.names[d.index];
+  const group = d.names.length > 1 || (d.record_id && false);
 
-  const radio = (name, value, label, note) => el('label', { class: 'choice' },
-    el('input', { type: 'radio', name, value }), el('span', null, el('strong', null, label), note ? el('br') : null, note ? el('span', { class: 'muted' }, note) : null));
+  const radio = (nm, value, label, note) => el('label', { class: 'choice' },
+    el('input', { type: 'radio', name: nm, value }), el('span', null, el('strong', null, label), note ? el('br') : null, note ? el('span', { class: 'muted' }, note) : null));
   const recBox = el('div', { class: 'choices' }, radio('cRec', 'yes', '録音してよい'), radio('cRec', 'no', '録音しないでほしい', '担当者が手で記録します'));
   const aiBox = el('div', { class: 'choices' }, radio('cAi', 'yes', 'AIで整理してよい'), radio('cAi', 'no', 'AIは使わないでほしい'));
   const scopeBox = el('div', { class: 'choices' }, SCOPES.map(([k, label, note]) => radio('cScope', k, label, k === 'tantou' ? '面談した担当者と管理者だけ' : note)));
@@ -787,7 +1011,6 @@ async function renderConsent() {
   const clearBtn = el('button', { type: 'button', class: 'btn small' }, '書き直す');
   clearBtn.addEventListener('click', () => { ctx.clearRect(0, 0, canvas.width, canvas.height); drawn = false; });
   const signatureData = () => {
-    // 保存用に小さくする（スプレッドシートに入る大きさにするため）
     for (const w of [360, 300, 240]) {
       const c2 = document.createElement('canvas');
       c2.width = w; c2.height = Math.round(w / 3);
@@ -800,9 +1023,10 @@ async function renderConsent() {
     return '';
   };
 
-  const nameInput = el('input', { id: 'cSigner', maxlength: '50', autocomplete: 'off', value: d.subject_name });
+  const nameInput = el('input', { id: 'cSigner', maxlength: '50', autocomplete: 'off', value: name });
   const msg = el('p', { class: 'msg', role: 'status' });
-  const submit = el('button', { type: 'button', class: 'btn primary', style: 'min-height:56px;font-size:18px' }, '同意して、担当者に戻す');
+  const isLast = d.index === d.names.length - 1;
+  const submit = el('button', { type: 'button', class: 'btn primary', style: 'min-height:56px;font-size:18px' }, isLast ? '同意して、担当者に戻す' : '同意して、次の方に渡す');
   submit.addEventListener('click', async () => {
     const recV = (recBox.querySelector('input:checked') || {}).value;
     const aiV = (aiBox.querySelector('input:checked') || {}).value;
@@ -816,25 +1040,31 @@ async function renderConsent() {
     msg.classList.remove('err'); msg.textContent = '保存しています…';
     try {
       const r = await api('saveConsent', {
-        record_id: d.record_id, office_id: d.office_id, subject_name: d.subject_name, signer_name: nameInput.value.trim(),
+        record_id: d.record_id, participant_index: d.participant_index, office_id: d.office_id, subject_name: name, signer_name: nameInput.value.trim(),
         recording: recV === 'yes', ai_ok: aiV === 'yes', scope, scope_members: [...memberBox.querySelectorAll('input:checked')].map((x) => x.value),
         signature: sig, text_version: CONSENT_VERSION,
       });
-      state.handback = { done: true, consent: r.consent };
+      d.done.push(r.consent);
+      if (!isLast) { d.index++; state.handback = null; go('passNext'); return; }
+      state.handback = { consents: d.done, record_id: d.record_id };
       go('handback');
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); submit.disabled = false; }
   });
   const quit = el('button', { type: 'button', class: 'btn' }, '同意しない・やめる');
-  quit.addEventListener('click', () => { state.handback = { done: false }; go('handback'); });
+  quit.addEventListener('click', () => {
+    if (group && !window.confirm('この方の同意をやめて、担当者に戻しますか？')) return;
+    state.handback = { consents: d.done, record_id: d.record_id, quit: true };
+    go('handback');
+  });
 
   const section = (title, ...kids) => el('section', { class: 'card' }, el('h2', null, title), ...kids);
   view.replaceChildren(
     el('h1', null, '面談の記録と共有についての確認'),
-    el('p', { class: 'muted' }, d.subject_name + ' さん（' + d.office_name + '）'),
+    el('p', { style: 'font-size:18px;font-weight:700' }, name + ' さん（' + d.office_name + '）' + (d.names.length > 1 ? '　' + (d.index + 1) + '／' + d.names.length + '人目' : '')),
     CONSENT_IS_DRAFT ? el('p', { class: 'muted' }, '※この説明文は確認中の案です。') : null,
-    section('1　ご説明', el('ul', { class: 'steps' }, CONSENT_TEXT.map((t) => el('li', null, t)))),
-    section('2　録音について', recBox),
-    section('3　AIでの整理について', aiBox),
+    section('1　ご説明', el('ul', { class: 'steps' }, CONSENT_TEXT.concat(d.names.length > 1 ? [CONSENT_GROUP_TEXT] : []).map((t) => el('li', null, t)))),
+    section('2　録音について', recBox, d.names.length > 1 ? el('p', { class: 'muted' }, '同時面談では、お一人でも「録音しない」を選んだ場合は録音しません。') : null),
+    section('3　AIでの整理について', aiBox, d.names.length > 1 ? el('p', { class: 'muted' }, '同時面談では、お一人でも「使わない」を選んだ場合はAIを使いません。') : null),
     section('4　記録を見てよい人', scopeBox, memberBox,
       el('p', { class: 'muted' }, 'どれを選んでも、面談の担当者とアプリの管理者は見ることができます。')),
     section('5　署名', field('お名前', nameInput), el('div', { style: 'font-size:14px;font-weight:600' }, '下の枠に、指でお名前を書いてください'),
@@ -842,10 +1072,22 @@ async function renderConsent() {
     msg, submit, quit);
 }
 
+// 同時面談：次の方に端末を渡す
+function renderPassNext() {
+  const d = state.consentDraft;
+  const next = d.names[d.index];
+  $('view').replaceChildren(el('div', { class: 'card', style: 'text-align:center;align-items:center;gap:16px' },
+    el('h1', null, 'ありがとうございました'),
+    el('p', { style: 'font-size:18px' }, '次の方（' + next + ' さん）に端末をお渡しください。'),
+    el('p', { class: 'muted' }, (d.index) + '／' + d.names.length + '人が終わりました。'),
+    el('button', { type: 'button', class: 'btn primary', style: 'min-height:56px;font-size:18px', onclick: () => go('consent') }, next + ' です。始めます')));
+}
+
 // 端末を担当者に戻す（担当者の6桁コードで確認）
 function renderHandback() {
   const view = $('view');
-  const h = state.handback || { done: false };
+  const h = state.handback || { consents: [] };
+  const got = h.consents || [];
   const input = el('input', { id: 'hbCode', class: 'code-input', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7' });
   const msg = el('p', { class: 'msg', role: 'status' });
   const btn = el('button', { type: 'button', class: 'btn primary' }, '担当者の画面に戻る');
@@ -857,17 +1099,19 @@ function renderHandback() {
       await api('verifyMyCode', { code });
       setLocked(false);
       state.consentDraft = null;
-      if (h.done && h.consent && h.consent.record_id) { go('recordDetail', { id: h.consent.record_id }); return; }
-      if (h.done && h.consent) { state.consent = h.consent; go('recordForm', { id: null }); return; }
+      if (h.record_id) { go('recordDetail', { id: h.record_id }); return; }
+      if (got.length) { state.consents = got; go('recordForm', { id: null }); return; }
       go('home');
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); btn.disabled = false; }
   });
+  const d = state.consentDraft || { names: [] };
   view.replaceChildren(
     el('div', { class: 'card', style: 'text-align:center;align-items:center' },
-      el('h1', null, h.done ? 'ありがとうございました' : '同意を取りやめました'),
+      el('h1', null, h.quit ? '同意を取りやめました' : 'ありがとうございました'),
       el('p', null, '端末を担当者にお戻しください。')),
     el('div', { class: 'card' },
       el('p', { class: 'muted' }, '担当者の方へ：Google Authenticatorに表示されている6桁の数字を入力してください。'),
+      h.quit && got.length ? el('p', { class: 'notice' }, '同意した方：' + got.map((c) => c.subject_name).join('・') + '（' + got.length + '／' + d.names.length + '名）。戻ると、同意した方だけで記録を入力します。') : null,
       field('担当者の6桁コード', input), btn, msg));
 }
 
@@ -877,7 +1121,7 @@ function renderAdmin() {
   const view = $('view');
   const body = el('div', { class: 'list' });
   const isAdmin = state.user.role === 'admin';
-  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録']];
+  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
   view.replaceChildren(
     el('h1', null, '管理'),
@@ -888,7 +1132,7 @@ function renderAdmin() {
     body
   );
   body.append(el('p', { class: 'muted' }, '読み込み中…'));
-  const loaders = { users: adminUsers, offices: adminOffices, logs: adminLogs };
+  const loaders = { users: adminUsers, offices: adminOffices, dict: adminDict, logs: adminLogs };
   loaders[state.adminTab](body).catch((e) => body.replaceChildren(el('p', { class: 'msg err' }, e.message)));
 }
 
@@ -1012,6 +1256,34 @@ async function adminOffices(box) {
       btn);
   });
   box.replaceChildren(form, el('p', { class: 'muted' }, '非表示にしても、過去の記録は残ります。'), ...rows);
+}
+
+async function adminDict(box) {
+  const r = await api('dictList');
+  const form = el('form', { class: 'card' },
+    el('h2', null, '用語を登録'),
+    el('p', { class: 'muted' }, '文字起こしやAIの結果でよく間違う言葉を登録すると、貼り付けたときに自動で直ります。難しい漢字は、手書き入力で入れられます。'),
+    el('div', { class: 'grid' },
+      field('間違った文字（例：さびかん）', el('input', { id: 'dWrong', maxlength: '50', required: true, autocomplete: 'off' })),
+      field('正しい文字（例：サビ管）', el('input', { id: 'dRight', maxlength: '50', required: true, autocomplete: 'off' }))),
+    el('button', { type: 'submit', class: 'btn primary' }, '登録する'),
+    el('p', { id: 'dMsg', class: 'msg', role: 'status' }));
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try { await api('dictAdd', { wrong: $('dWrong').value, right: $('dRight').value }); renderAdmin(); }
+    catch (e) { setMsg('dMsg', e.message, true); }
+  });
+  const rows = r.items.map((x) => {
+    const del = el('button', { type: 'button', class: 'btn small danger' }, '削除');
+    del.addEventListener('click', async () => {
+      if (!window.confirm('「' + x.wrong + '」→「' + x.right + '」を削除しますか？')) return;
+      try { await api('dictDelete', { id: x.id }); renderAdmin(); } catch (e) { window.alert(e.message); }
+    });
+    return el('div', { class: 'row' },
+      el('div', { class: 'main' }, el('span', { class: 'muted' }, x.wrong), '　→　', el('span', { class: 'name' }, x.right), el('div', { class: 'sub' }, '登録：' + x.by)),
+      del);
+  });
+  box.replaceChildren(form, el('h2', null, '登録されている用語（' + r.items.length + '件）'), ...(rows.length ? rows : [el('p', { class: 'muted' }, 'まだありません。')]));
 }
 
 async function adminLogs(box) {
