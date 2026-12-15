@@ -283,6 +283,7 @@ async function renderHome() {
   const hello = hr < 10 ? 'おはようございます' : hr < 18 ? 'こんにちは' : 'おつかれさまです';
   const todayText = (now.getMonth() + 1) + '月' + now.getDate() + '日（' + '日月火水木金土'[now.getDay()] + '）';
   const todayPill = el('span', { class: 'pill today' }, '今日の面談予定 …');
+  const linkBox = el('div');
   const todaySub = el('div', { class: 'sub' }, el('span', { class: 'pill' }, todayText), todayPill);
   const hero = el('div', { class: 'hero' },
     el('h1', null, hello + '、', el('span', { class: 'nm' }, state.user.name.split(/\s/)[0] + 'さん')),
@@ -290,6 +291,7 @@ async function renderHome() {
   fill(view,
     hero,
     canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
+    linkBox,
     el('div', { class: 'notice' }, '試験運用中です。同意画面ができるまでは、実際の面談記録ではなく仮のデータで試してください。'),
     todo,
     el('div', { class: 'card' }, el('h2', null, '最近の面談記録'), recent,
@@ -299,6 +301,11 @@ async function renderHome() {
     appUrlCard()
   );
   try {
+    api('links').then((lr) => {
+      if (!lr.items || !lr.items.length) return;
+      fill(linkBox, el('div', { class: 'card app-links' }, el('h2', null, 'ほかのアプリ'),
+        el('div', { class: 'actions' }, lr.items.map((x) => el('a', { class: 'btn app-link', href: x.url, target: '_blank', rel: 'noopener noreferrer' }, x.name, ' ↗')))));
+    }).catch(() => { /* まだサーバーが古いときは出さない */ });
     const r = await api('home');
     const ymd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     const todayCount = (r.schedules || []).filter((x) => x.date === ymd).length;
@@ -320,8 +327,8 @@ async function renderHome() {
     fill(todo, ...boxes);
     fill(recent, ...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
     const sch = (r.schedules || []).map((x) => el('button', { type: 'button', class: 'rec', onclick: () => { state.calMonth = { y: +x.date.slice(0, 4), m: +x.date.slice(5, 7) - 1 }; state.calDay = x.date; go('schedule'); } },
-      el('div', { class: 'top' }, el('span', { class: 'title' }, x.date.replace(/-/g, '/').slice(5) + (x.time ? ' ' + x.time : '')), el('span', null, x.names.join('・') + ' さん'), el('span', { class: 'badge' }, '予定')),
-      el('div', { class: 'meta' }, x.office_name + (x.kind ? '　' + x.kind : ''))));
+      el('div', { class: 'top' }, el('span', { class: 'title' }, x.date.replace(/-/g, '/').slice(5) + (x.time ? ' ' + x.time : '')), el('span', null, schedTitle(x)), el('span', { class: 'badge' + (x.type === '研修' ? ' train' : '') }, x.type === '研修' ? '研修' : '予定')),
+      el('div', { class: 'meta' }, schedPlace(x) + (x.kind ? '　' + x.kind : '') + '　' + schedStaff(x))));
     fill(upcoming, sch, ...(r.upcoming.length
       ? r.upcoming.map((x) => el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: x.id }) },
         el('div', { class: 'top' }, el('span', { class: 'title' }, x.next_date), el('span', null, x.subject_name)),
@@ -531,8 +538,9 @@ async function renderIssues() {
     const statuses = r.statuses || ISSUE_STATUSES;
     const offName = (offices.find((o) => o.id === f.office_id) || {}).name;
     const byOff = (r.by_office || []).filter((x) => !f.office_id || x.office === offName);
-    const chartsCard = total ? el('div', { class: 'viz-grid' },
-      vizCard('対応状況の割合', null, donutChart(statuses.map((st) => ({ key: st, count: r.counts[st] || 0 })), (k) => ISSUE_COLORS[k], { label: '課題の対応状況', icon: (k) => ISSUE_ICONS[k] })),
+    const totalAll = r.counts_all ? statuses.reduce((n, st) => n + (r.counts_all[st] || 0), 0) : total;
+    const chartsCard = totalAll ? el('div', { class: 'viz-grid' },
+      vizCard('対応状況の割合', r.counts_all ? '全事業所の課題の数です（下の一覧は、あなたが見られる課題だけです）。' : null, donutChart(statuses.map((st) => ({ key: st, count: (r.counts_all || r.counts)[st] || 0 })), (k) => ISSUE_COLORS[k], { label: '課題の対応状況', icon: (k) => ISSUE_ICONS[k] })),
       byOff.length ? vizCard('事業所ごとの課題', null,
         legend(statuses.map((st) => [ISSUE_ICONS[st] + ' ' + st, ISSUE_COLORS[st]])),
         stackedBarsH(byOff.map((x) => x.office), statuses, (o, st) => ((byOff.find((x) => x.office === o) || {}).counts || {})[st] || 0, (st) => ISSUE_COLORS[st], { label: '事業所ごとの課題' })) : null) : null;
@@ -1288,27 +1296,67 @@ function parseRequest(text, offices, today, skipNames) {
   });
 }
 
-function scheduleEditor(x, offices, onSaved) {
+// 予定の見出し・場所・担当（カレンダー・一覧・ホームで共通）
+function schedTitle(x) { return x.type === '研修' ? '研修：' + (x.training_kind || '') : (x.names || []).join('・') + ' さん'; }
+function schedPlace(x) { return x.office_name || x.place || ''; }
+function schedStaff(x) { return (x.staff_names || []).length ? '担当：' + x.staff_names.join('・') : '担当：未定'; }
+function shortName(n) { return String(n || '').split(/\s/)[0]; }
+
+function scheduleEditor(x, offices, onSaved, meta) {
+  const m = meta || { staff: [], kinds: [] };
   const msg = el('p', { class: 'msg', role: 'status' });
+  let type = x.type === '研修' ? '研修' : '面談';
   const date = el('input', { type: 'date', value: x.date || '' });
   const time = el('input', { type: 'time', value: x.time || '' });
   const office = select('', offices.map((o) => [o.id, o.name]), x.office_id || '', '選んでください');
   const names = el('input', { value: (x.names || []).join('、'), autocomplete: 'off', placeholder: '例：山田 花子、佐藤 一郎' });
   const kind = select('', KINDS, x.kind || '', '未定');
+  const kinds = m.kinds.slice();
+  if (x.training_kind && !kinds.includes(x.training_kind)) kinds.push(x.training_kind);
+  const tkind = select('', kinds, x.training_kind || '', '選んでください');
+  const place = el('input', { value: x.place || '', maxlength: '100', autocomplete: 'off', placeholder: '例：本部 会議室' });
   const memo = el('input', { value: x.memo || '', maxlength: '500', autocomplete: 'off' });
   const lab = (t, input) => el('label', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, t), input);
+  const chosen = x.id ? (x.staff || []) : [state.user.email];
+  const staffBoxes = m.staff.map((u) => el('input', { type: 'checkbox', value: u.email, checked: chosen.includes(u.email) }));
+  const staffField = el('div', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, '担当する教育部（複数選べます）'),
+    m.staff.length ? el('div', { class: 'member-grid', style: 'padding-left:0' }, m.staff.map((u, i) => el('label', { class: 'choice' }, staffBoxes[i], u.name)))
+      : el('p', { class: 'muted' }, '担当者の候補を読み込めませんでした。'));
+  const typeBtns = ['面談', '研修'].map((t) => el('button', { type: 'button', 'aria-pressed': String(t === type), onclick: () => { type = t; sync(); } }, t === '面談' ? '面談の予定' : '研修の予定'));
+  const mendanBox = el('div', { class: 'grid' }, lab('事業所', office), lab('面談の種類', kind));
+  const mendanNames = lab('面談する方（複数は「、」で区切る）', names);
+  const trainBox = el('div', { class: 'grid' }, lab('研修の種類', tkind), lab('場所（事業所）', office.cloneNode(false)));
+  // 研修の場所は、事業所を選ぶか、そのほかの場所を書く
+  const tOffice = trainBox.querySelectorAll('select')[1];
+  fill(tOffice, el('option', { value: '' }, '事業所以外（下に場所を書く）'), offices.map((o) => el('option', { value: o.id, selected: o.id === x.office_id }, o.name)));
+  const placeField = lab('そのほかの場所', place);
+  const sync = () => {
+    for (const b of typeBtns) b.setAttribute('aria-pressed', String(b.textContent.startsWith(type)));
+    mendanBox.hidden = mendanNames.hidden = type !== '面談';
+    trainBox.hidden = type !== '研修';
+    placeField.hidden = type !== '研修' || !!tOffice.value;
+    if (x.id) typeBtns.forEach((b) => { b.disabled = true; });
+  };
+  tOffice.addEventListener('change', sync);
   const save = el('button', { type: 'button', class: 'btn primary' }, x.id ? '変更を保存' : 'この内容で予定に登録');
   save.addEventListener('click', async () => {
     save.disabled = true;
     try {
-      await api('saveSchedule', { schedule: { id: x.id || '', date: date.value, time: time.value, office_id: office.value,
-        names: names.value.split(/[、,，\s]+/).map((n) => n.trim()).filter(Boolean), kind: kind.value, memo: memo.value, status: x.status || '予定', record_id: x.record_id || '' } });
+      const isT = type === '研修';
+      await api('saveSchedule', { schedule: { id: x.id || '', type, date: date.value, time: time.value,
+        office_id: isT ? tOffice.value : office.value,
+        names: isT ? [] : names.value.split(/[、,，\s]+/).map((n) => n.trim()).filter(Boolean),
+        kind: isT ? '' : kind.value, training_kind: isT ? tkind.value : '', place: isT && !tOffice.value ? place.value : '',
+        staff: staffBoxes.filter((b) => b.checked).map((b) => b.value),
+        memo: memo.value, status: x.status || '予定', record_id: x.record_id || '' } });
       onSaved();
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; }
   });
+  sync();
   return el('div', { class: 'card', style: 'padding:14px;gap:10px' },
-    el('div', { class: 'grid' }, lab('日付', date), lab('時刻', time), lab('事業所', office), lab('面談の種類', kind)),
-    lab('面談する方（複数は「、」で区切る）', names), lab('メモ', memo),
+    el('div', { class: 'chips' }, typeBtns),
+    el('div', { class: 'grid' }, lab('日付', date), lab('時刻', time)),
+    mendanBox, mendanNames, trainBox, placeField, staffField, lab('メモ', memo),
     el('div', { class: 'actions' }, save), msg);
 }
 
@@ -1325,6 +1373,7 @@ async function renderSchedule() {
   let data;
   try { data = await api('listSchedules', { from, to }); } catch (e) { fill(view, el('h1', null, '予定'), el('p', { class: 'msg err' }, e.message)); return; }
 
+  const meta = { staff: data.staff_options || [], kinds: data.training_kinds || [] };
   // ---- 依頼文の貼り付け ----
   let pasteCard = null;
   if (data.can_edit) {
@@ -1343,10 +1392,10 @@ async function renderSchedule() {
       }
       rmsg.classList.remove('err');
       rmsg.textContent = found.length + '件の予定を読み取りました。内容を確認・修正してから登録してください（読み取れなかった項目は空欄です）。';
-      fill(out, found.map((x) => scheduleEditor(x, offices, () => { state.calMonth = { y: +x.date.slice(0, 4) || cur.y, m: (+x.date.slice(5, 7) || cur.m + 1) - 1 }; renderSchedule(); })));
+      fill(out, found.map((x) => scheduleEditor(x, offices, () => { state.calMonth = { y: +x.date.slice(0, 4) || cur.y, m: (+x.date.slice(5, 7) || cur.m + 1) - 1 }; renderSchedule(); }, meta)));
     });
     const manual = el('button', { type: 'button', class: 'btn' }, '手で予定を入れる');
-    manual.addEventListener('click', () => fill(out, scheduleEditor({ date: todayStr }, offices, renderSchedule)));
+    manual.addEventListener('click', () => fill(out, scheduleEditor({ date: todayStr }, offices, renderSchedule, meta)));
     pasteCard = el('details', { class: 'card', open: true },
       el('summary', { style: 'cursor:pointer;font-weight:700;font-size:17px' }, '事業所からの依頼（LINEなど）を貼り付けて予定を作る'),
       el('div', { style: 'display:flex;flex-direction:column;gap:10px;padding-top:10px' },
@@ -1367,7 +1416,7 @@ async function renderSchedule() {
     for (const x of e.s) {
       const msg = el('p', { class: 'msg', role: 'status' });
       const acts = [];
-      if (x.can_edit && x.status === '予定') {
+      if (x.can_edit && x.status === '予定' && x.type !== '研修') {
         acts.push(el('button', { type: 'button', class: 'btn small primary', onclick: () => {
           state.prepPrefill = { office_id: x.office_id, names: x.names, schedule_id: x.id };
           go('consentPrep');
@@ -1376,7 +1425,7 @@ async function renderSchedule() {
       if (x.can_edit) {
         const edit = el('button', { type: 'button', class: 'btn small' }, '変更');
         const box = el('div');
-        edit.addEventListener('click', () => fill(box, scheduleEditor(x, offices, renderSchedule)));
+        edit.addEventListener('click', () => fill(box, scheduleEditor(x, offices, renderSchedule, meta)));
         const st = el('select', { 'aria-label': '予定の状態' }, ['予定', '済み', '中止'].map((v) => el('option', { value: v, selected: v === x.status }, v)));
         st.style.width = 'auto';
         st.addEventListener('change', async () => {
@@ -1391,13 +1440,15 @@ async function renderSchedule() {
         acts.push(edit, st, del);
         rows.push(el('div', { class: 'issue' },
           el('div', { class: 'top', style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
-            el('strong', { style: 'font-size:17px' }, (x.time || '時刻未定') + '　' + x.names.join('・') + ' さん'),
+            el('strong', { style: 'font-size:17px' }, (x.time || '時刻未定') + '　' + schedTitle(x)),
+            x.type === '研修' ? el('span', { class: 'badge train' }, '研修') : null,
             el('span', { class: 'badge' + (x.status === '予定' ? '' : ' off') }, x.status), x.kind ? el('span', { class: 'badge' }, x.kind) : null),
-          el('div', { class: 'muted' }, x.office_name + (x.memo ? '　メモ：' + x.memo : '') + '　（登録：' + x.created_by_name + '）'),
+          el('div', null, el('strong', null, schedStaff(x))),
+          el('div', { class: 'muted' }, schedPlace(x) + (x.memo ? '　メモ：' + x.memo : '') + '　（登録：' + x.created_by_name + '）'),
           x.record_id ? el('button', { type: 'button', class: 'btn small', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: x.record_id }) }, '面談記録を開く') : null,
           el('div', { class: 'actions', style: 'align-items:center' }, acts), box, msg));
       } else {
-        rows.push(el('div', { class: 'issue' }, el('strong', null, (x.time || '時刻未定') + '　' + x.names.join('・') + ' さん'), el('div', { class: 'muted' }, x.office_name + '・' + x.status)));
+        rows.push(el('div', { class: 'issue' }, el('strong', null, (x.time || '時刻未定') + '　' + schedTitle(x)), el('div', null, schedStaff(x)), el('div', { class: 'muted' }, schedPlace(x) + '・' + x.status)));
       }
     }
     for (const n of e.n) {
@@ -1418,12 +1469,14 @@ async function renderSchedule() {
     const cell = el('button', { type: 'button', class: 'cal-d' + (ds === todayStr ? ' today' : '') + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''),
       'aria-label': (cur.m + 1) + '月' + d + '日 予定' + (live.length + e.n.length) + '件', onclick: () => showDay(ds) },
       el('span', { class: 'cal-num' }, String(d)),
-      live.slice(0, 3).map((x) => el('span', { class: 'cal-item' + (x.status === '済み' ? ' done' : '') }, (x.time ? x.time + ' ' : '') + x.names.join('・'))),
+      live.slice(0, 3).map((x) => el('span', { class: 'cal-item' + (x.type === '研修' ? ' train' : '') + (x.status === '済み' ? ' done' : '') },
+        (x.time ? x.time + ' ' : '') + (x.type === '研修' ? '研修 ' + x.training_kind : x.names.join('・')) + ((x.staff_names || []).length ? '〔' + x.staff_names.map(shortName).join('・') + '〕' : ''))),
       e.n.slice(0, 2).map((x) => el('span', { class: 'cal-item next' }, '次回 ' + x.names.join('・'))),
       live.length + e.n.length > 5 ? el('span', { class: 'cal-more' }, '他' + (live.length + e.n.length - 5) + '件') : null,
       live.length + e.n.length ? el('span', { class: 'cal-dot' }, String(live.length + e.n.length)) : null);
     grid.append(cell);
   }
+  const addBox = el('div');
   const move = (k) => { const d = new Date(cur.y, cur.m + k, 1); state.calMonth = { y: d.getFullYear(), m: d.getMonth() }; state.calDay = null; renderSchedule(); };
   fill(view,
     el('h1', null, '面談の予定'),
@@ -1432,7 +1485,11 @@ async function renderSchedule() {
         el('button', { type: 'button', class: 'btn small', onclick: () => move(-1) }, '‹ 前の月'),
         el('h2', null, cur.y + '年' + (cur.m + 1) + '月'),
         el('button', { type: 'button', class: 'btn small', onclick: () => move(1) }, '次の月 ›')),
-      el('div', { class: 'cal-legend muted' }, el('span', { class: 'cal-item' }, '予定'), el('span', { class: 'cal-item done' }, '済み'), el('span', { class: 'cal-item next' }, '次回面談予定日（記録から）')),
+      el('div', { class: 'cal-legend muted' }, el('span', { class: 'cal-item' }, '面談の予定'), el('span', { class: 'cal-item train' }, '研修'), el('span', { class: 'cal-item done' }, '済み'), el('span', { class: 'cal-item next' }, '次回面談予定日（記録から）'), el('span', null, '〔 〕は担当')),
+      data.can_edit ? el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'btn small', onclick: () => fill(addBox, scheduleEditor({ date: state.calDay || todayStr }, offices, renderSchedule, meta)) }, '＋ 面談の予定'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => fill(addBox, scheduleEditor({ type: '研修', date: state.calDay || todayStr }, offices, renderSchedule, meta)) }, '＋ 研修の予定')) : null,
+      addBox,
       grid,
       el('p', { class: 'muted' }, '日付を押すと、その日の予定が下に表示されます。')),
     el('div', { class: 'card' }, dayList),
@@ -1618,7 +1675,7 @@ async function renderStats() {
   const offName = (offices.find((o) => o.id === f.office_id) || {}).name || '全事業所';
   fill(view,
     el('h1', null, '集計'),
-    el('p', { class: 'muted' }, 'あなたが見られる面談記録だけで数えています。期間や事業所を変えると、グラフと表がすべて描き直されます。'),
+    el('p', { class: 'muted' }, '全事業所の面談記録の「数」で集計しています（記録の中身や氏名は出ません）。散布図と3D散布図の点だけは、あなたが記録を見られる面談に限っています。期間や事業所を変えると、グラフと表がすべて描き直されます。'),
     el('div', { class: 'card' },
       periodPicker(f, (a, b) => { state.statsFilter.from = a; state.statsFilter.to = b; renderStats(); }),
       el('div', { class: 'grid' }, field('事業所', office))),
@@ -1693,7 +1750,8 @@ async function renderStats() {
 
     vizCard('面談ごとの散布図', '1つの点が1回の面談です。横が面談日、縦が面談時間、点の大きさが人数（同時面談ほど大きい）、色が全体の感触です。長くかかった面談や、気になる方が続いた時期が見つけやすくなります。',
       legend([['○ 良い', FEEL_COLORS['良い']], ['－ ふつう', FEEL_COLORS['ふつう']], ['! 気になる', FEEL_COLORS['気になる']], ['感触の入力なし', VIZ.empty]]),
-      r.points.length ? scatterPlot(r.points) : empty('今ある面談記録がありません（保存期間を過ぎた分は散布図に出ません）。'),
+      r.points_all > r.points.length ? el('p', { class: 'muted viz-note' }, 'この期間の面談 ' + r.points_all + ' 件のうち、あなたが記録を見られる ' + r.points.length + ' 件を点で表示しています。') : null,
+      r.points.length ? scatterPlot(r.points) : empty('点で表示できる面談記録がありません（保存期間を過ぎた分と、記録を見られない面談は散布図に出ません）。'),
       r.points.length ? tableView(['面談日', '事業所', '種類', '時間', '人数', '感触'], r.points.slice().sort((a, b) => (a.day < b.day ? -1 : 1))
         .map((p) => [p.day.replace(/-/g, '/'), p.office, p.kind, p.minutes ? p.minutes + '分' : '―', p.people + '人', p.overall || '―'])) : null),
 
@@ -2316,7 +2374,9 @@ function renderAdmin() {
   const view = $('view');
   const body = el('div', { class: 'list' });
   const isAdmin = state.user.role === 'admin';
-  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['retention', '保存期間'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
+  const tabs = isAdmin
+    ? [['users', '利用者'], ['guide', '新しい方への案内'], ['offices', '事業所'], ['training', '研修の種類'], ['links', 'ほかのアプリ'], ['dict', '用語辞書'], ['retention', '保存期間'], ['logs', 'ログイン・操作の記録']]
+    : [['users', '見るだけの方の登録'], ['guide', '新しい方への案内'], ['training', '研修の種類'], ['dict', '用語辞書']];
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
   fill(view,
     el('h1', null, '管理'),
@@ -2328,7 +2388,7 @@ function renderAdmin() {
     body
   );
   body.append(el('p', { class: 'muted' }, '読み込み中…'));
-  const loaders = { users: adminUsers, offices: adminOffices, dict: adminDict, retention: adminRetention, logs: adminLogs };
+  const loaders = { users: adminUsers, guide: adminGuide, offices: adminOffices, training: adminTraining, links: adminLinks, dict: adminDict, retention: adminRetention, logs: adminLogs };
   loaders[state.adminTab](body).catch((e) => fill(body, el('p', { class: 'msg err' }, e.message)));
 }
 
@@ -2534,6 +2594,142 @@ async function adminRetention(box) {
       el('h2', null, '削除の確認'),
       el('div', { class: 'field' }, el('label', null, '確認のため「削除」と入力してください'), confirmInput),
       el('div', { class: 'actions' }, btn), msg));
+}
+
+// ---- 研修の種類（教育部・管理者） ----
+async function adminTraining(box) {
+  const r = await api('trainingKinds');
+  const name = el('input', { maxlength: '40', autocomplete: 'off', placeholder: '例：新人研修' });
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const add = el('button', { type: 'button', class: 'btn primary' }, '追加する');
+  add.addEventListener('click', async () => {
+    add.disabled = true;
+    try { await api('manageAddTrainingKind', { name: name.value }); renderAdmin(); }
+    catch (e) { msg.textContent = e.message; msg.classList.add('err'); add.disabled = false; }
+  });
+  const rows = r.items.map((k) => {
+    const nm = el('input', { value: k.name, maxlength: '40', autocomplete: 'off' });
+    const m = el('p', { class: 'msg', role: 'status' });
+    const upd = async (ch) => { try { await api('manageUpdateTrainingKind', Object.assign({ id: k.id }, ch)); renderAdmin(); } catch (e) { m.textContent = e.message; m.classList.add('err'); } };
+    return el('div', { class: 'row' },
+      el('div', { style: 'flex:1 1 220px' }, nm),
+      el('button', { type: 'button', class: 'btn small', onclick: () => upd({ name: nm.value }) }, '名前を変える'),
+      el('button', { type: 'button', class: 'btn small', onclick: () => upd({ active: !k.active }) }, k.active ? '使わない（非表示）' : 'また使う'),
+      k.active ? null : el('span', { class: 'badge off' }, '非表示'), m);
+  });
+  fill(box,
+    el('div', { class: 'card' }, el('h2', null, '研修の種類'),
+      el('p', { class: 'muted' }, '予定に研修を入れるときに選ぶ種類です。名前を変えると、これまでの予定の表示も変わります。使わなくなった種類は「非表示」にすると選べなくなります（これまでの予定には残ります）。'),
+      el('div', { class: 'list' }, rows)),
+    el('div', { class: 'card' }, el('h2', null, '研修の種類を追加'), field('研修の名前', name), el('div', { class: 'actions' }, add), msg));
+}
+
+// ---- ほかのアプリを開くボタン（管理者） ----
+async function adminLinks(box) {
+  const r = await api('adminLinks');
+  const nm = el('input', { maxlength: '30', autocomplete: 'off', placeholder: '例：監査アプリ' });
+  const url = el('input', { type: 'url', maxlength: '500', autocomplete: 'off', placeholder: 'https://…' });
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const add = el('button', { type: 'button', class: 'btn primary' }, '追加する');
+  add.addEventListener('click', async () => {
+    add.disabled = true;
+    try { await api('adminSaveLink', { name: nm.value, url: url.value }); renderAdmin(); }
+    catch (e) { msg.textContent = e.message; msg.classList.add('err'); add.disabled = false; }
+  });
+  const rows = r.items.map((x) => {
+    const n2 = el('input', { value: x.name, maxlength: '30', autocomplete: 'off' });
+    const u2 = el('input', { type: 'url', value: x.url, maxlength: '500', autocomplete: 'off' });
+    const m = el('p', { class: 'msg', role: 'status' });
+    const save = async (active) => { try { await api('adminSaveLink', { id: x.id, name: n2.value, url: u2.value, active }); renderAdmin(); } catch (e) { m.textContent = e.message; m.classList.add('err'); } };
+    return el('div', { class: 'issue' },
+      el('div', { class: 'grid' }, field('ボタンの名前', n2), field('アドレス', u2)),
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'btn small', onclick: () => save(x.active) }, '変更を保存'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => save(!x.active) }, x.active ? 'ホームに出さない' : 'ホームに出す'),
+        el('a', { class: 'btn small', href: x.url, target: '_blank', rel: 'noopener noreferrer' }, '開いて確かめる'),
+        el('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+          if (!window.confirm('「' + x.name + '」のボタンを削除しますか？')) return;
+          try { await api('adminDeleteLink', { id: x.id }); renderAdmin(); } catch (e) { m.textContent = e.message; m.classList.add('err'); }
+        } }, '削除'),
+        x.active ? null : el('span', { class: 'badge off' }, '非表示')), m);
+  });
+  fill(box,
+    el('div', { class: 'card' }, el('h2', null, 'ホームに出す、ほかのアプリのボタン'),
+      el('p', { class: 'muted' }, '監査アプリなど、法人のほかのアプリを開くボタンです。登録すると、ログインした全員のホームに表示されます。アドレスは https:// で始まるものだけ登録できます。'),
+      r.items.length ? el('div', { class: 'list' }, rows) : el('p', { class: 'muted' }, 'まだ登録はありません。')),
+    el('div', { class: 'card' }, el('h2', null, 'ボタンを追加'), el('div', { class: 'grid' }, field('ボタンの名前', nm), field('アドレス', url)), el('div', { class: 'actions' }, add), msg));
+}
+
+// ---- 新しい方への案内（QRコード・スマホ別の手順・コピーして送れる文章） ----
+async function adminGuide(box) {
+  const appUrl = location.origin + location.pathname.replace(/index\.html$/, '');
+  const g = state.guide || (state.guide = { who: 'kyoiku', phone: 'iphone' });
+  const AUTH = { iphone: 'https://apps.apple.com/jp/app/google-authenticator/id388497605', android: 'https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2' };
+  const writer = g.who === 'kyoiku';
+  const phones = g.phone === 'both' ? ['iphone', 'android'] : [g.phone];
+  const P = { iphone: 'iPhone', android: 'Android' };
+  // 手順（画面にも、コピーする文章にも同じものを使う）
+  const steps = [];
+  steps.push(['はじめに', ['お使いのGmailのアドレスを、教育部の松田に伝えてください（登録が済むまでログインできません）。']]);
+  if (writer) {
+    for (const ph of phones) {
+      steps.push(['6桁コードのアプリを入れる（' + P[ph] + '）', ph === 'iphone'
+        ? ['「App Store」を開き、「Google Authenticator」で検索します。', 'Google LLC の「Google Authenticator」を「入手」します。', AUTH.iphone]
+        : ['「Play ストア」を開き、「Google Authenticator」で検索します。', 'Google LLC の「Google Authenticator」を「インストール」します。', AUTH.android]]);
+    }
+  }
+  steps.push(['アプリを開く', ['スマホのカメラで、この画面のQRコードを読み取ります（または下のアドレスを開きます）。', appUrl]]);
+  steps.push(['ログインする', ['「Googleでログイン」を押し、登録したGmailを選びます。']]);
+  if (writer) {
+    steps.push(['6桁コードを登録する（最初の1回だけ）', [
+      'アプリに「セットアップ キー」が表示されます。「キーをコピー」を押します。',
+      'Google Authenticator を開き、「コードを追加」（または右下の「＋」）→「セットアップ キーを入力」を押します。',
+      'アカウントに「友の会 面談共有」と入れ、キーの欄に先ほどコピーしたものを貼り付けて「追加」を押します。',
+      'Google Authenticator に出た6桁の数字を、アプリに入力します。']]);
+    steps.push(['2回目からのログイン', ['「Googleでログイン」のあと、Google Authenticator を開いて、その時に出ている6桁の数字を入力します（数字は30秒ごとに変わります）。']]);
+  }
+  for (const ph of phones) {
+    steps.push(['ホーム画面にアイコンを置く（' + P[ph] + '）', ph === 'iphone'
+      ? ['Safari でアプリを開き、下の「共有」ボタン →「ホーム画面に追加」→「追加」を押します。']
+      : ['Chrome でアプリを開き、右上の「︙」→「ホーム画面に追加」→「追加」を押します。']]);
+  }
+  steps.push(['気をつけること', [
+    '15分操作しないと、自動でログアウトします。',
+    '画面の内容は、ほかの人に見せたり、スクリーンショットを送ったりしないでください。',
+    writer ? 'スマホを買い替えるときは、6桁コードの再設定が必要です。先に松田に知らせてください。' : 'わからないことがあれば、教育部にお問い合わせください。']]);
+  const text = '【友の会 面談共有アプリの使い始め方】\n' + (writer ? '（教育部の方用）' : '（理事・統括の方用）') + '\n\n' +
+    steps.map(([t, list], i) => (i + 1) + '. ' + t + '\n' + list.map((l) => (/^https:/.test(l) ? '　' : '　・') + l).join('\n')).join('\n\n') + '\n';
+
+  const pick = (key, opts) => el('div', { class: 'chips' }, opts.map(([v, label]) =>
+    el('button', { type: 'button', 'aria-pressed': String(g[key] === v), onclick: () => { g[key] = v; renderAdmin(); } }, label)));
+  const qr = el('div', { class: 'guide-qr', 'aria-label': 'アプリのアドレスのQRコード' });
+  if (window.QRCode) new QRCode(qr, { text: appUrl, width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M });
+  else qr.append(el('p', { class: 'muted', style: 'width:180px' }, 'QRコードを表示できませんでした。下のアドレスを送ってください。'));
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const copy = el('button', { type: 'button', class: 'btn primary' }, '説明の文章をコピー');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); msg.textContent = 'コピーしました。LINEやメールに貼り付けて送ってください。'; msg.classList.remove('err'); }
+    catch (e) { msg.textContent = 'コピーできませんでした。下の文章を長押しして選んでコピーしてください。'; msg.classList.add('err'); }
+  });
+  fill(box,
+    el('div', { class: 'card' },
+      el('h2', null, '新しい方への案内'),
+      el('p', { class: 'muted' }, '新しく使い始める方に見せたり、文章をコピーしてLINEやメールで送ったりできます。'),
+      el('div', { class: 'field' }, el('span', { style: 'font-weight:600;font-size:14px' }, 'どなた向け？'), pick('who', [['kyoiku', '教育部の方（入力する人・6桁コードあり）'], ['viewer', '理事・統括の方（見るだけ）']])),
+      el('div', { class: 'field' }, el('span', { style: 'font-weight:600;font-size:14px' }, 'その方のスマホ'), pick('phone', [['iphone', 'iPhone'], ['android', 'Android'], ['both', 'わからない（両方を書く）']]))),
+    state.user.role === 'admin' ? el('div', { class: 'notice' },
+      el('strong', null, '管理者の方へ：'), '先に「利用者」タブでこの方のGmailを登録してください。Google Cloud の公開が済むまでは、Google Cloud の「対象 → テストユーザー」にもGmailを追加してください（追加しないとログインできません）。') : null,
+    el('div', { class: 'card guide' },
+      el('div', { class: 'guide-top' }, qr, el('div', null, el('h3', null, 'アプリのQRコード'), el('p', { class: 'muted' }, 'スマホのカメラで読み取ると、アプリが開きます。'), el('p', { style: 'word-break:break-all' }, appUrl))),
+      el('ol', { class: 'guide-steps' }, steps.map(([t, list]) => el('li', null, el('strong', null, t),
+        el('ul', null, list.map((l) => el('li', null, /^https:/.test(l) ? el('a', { href: l, target: '_blank', rel: 'noopener noreferrer' }, l) : l))))))),
+    el('div', { class: 'card' },
+      el('h2', null, '送る文章'),
+      el('textarea', { rows: '12', readonly: true, class: 'guide-text' }, text),
+      el('div', { class: 'actions' }, copy,
+        el('a', { class: 'btn', href: 'https://line.me/R/share?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener noreferrer' }, 'LINEで送る'),
+        el('a', { class: 'btn', href: 'mailto:?subject=' + encodeURIComponent('面談共有アプリの使い始め方') + '&body=' + encodeURIComponent(text) }, 'メールで送る')),
+      msg));
 }
 
 async function adminLogs(box) {
