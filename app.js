@@ -61,6 +61,11 @@ function el(tag, attrs, ...children) {
   return e;
 }
 
+// 中身を入れ替える（空の部分＝null は表示しない）
+function fill(node, ...kids) {
+  node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+}
+
 function field(labelText, input) {
   return el('div', { class: 'field' }, el('label', { for: input.id }, labelText), input);
 }
@@ -213,12 +218,12 @@ function go(view, opts) {
   if (view === 'recordForm' && !canWrite()) view = 'records';
   state.view = view;
   if (opts && 'id' in opts) state.recordId = opts.id;
-  const navKey = view.startsWith('record') ? 'records' : view;
+  const navKey = view.startsWith('record') || view === 'report' ? 'records' : view;
   for (const b of document.querySelectorAll('nav [data-view]')) {
     if (b.dataset.view === navKey) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  const renderers = { home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
+  const renderers = { report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
   (renderers[view] || renderHome)();
 }
 
@@ -270,7 +275,7 @@ async function renderHome() {
   const recent = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const upcoming = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const todo = el('div', { class: 'list' });
-  view.replaceChildren(
+  fill(view, 
     el('div', { class: 'head-row' },
       el('h1', null, 'ホーム'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
@@ -293,15 +298,15 @@ async function renderHome() {
             s + '：' + (c[s] || 0) + '件')))));
     }
     if (r.unread_comment_count) boxes.push(el('div', { class: 'card' }, el('h2', null, '未読のコメントがある記録（' + r.unread_comment_count + '件）'), ...r.unread_comments.map(recCard)));
-    todo.replaceChildren(...boxes);
-    recent.replaceChildren(...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
-    upcoming.replaceChildren(...(r.upcoming.length
+    fill(todo, ...boxes);
+    fill(recent, ...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
+    fill(upcoming, ...(r.upcoming.length
       ? r.upcoming.map((x) => el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: x.id }) },
         el('div', { class: 'top' }, el('span', { class: 'title' }, x.next_date), el('span', null, x.subject_name)),
         el('div', { class: 'meta' }, x.office_name + '　前回：' + x.held_at.slice(0, 10) + '（' + x.kind + '）')))
       : [el('p', { class: 'muted' }, '予定はありません。')]));
   } catch (e) {
-    recent.replaceChildren(el('p', { class: 'msg err' }, e.message));
+    fill(recent, el('p', { class: 'msg err' }, e.message));
     upcoming.replaceChildren();
   }
 }
@@ -333,7 +338,7 @@ async function renderRecords() {
     runSearch(results, count);
   });
 
-  view.replaceChildren(
+  fill(view, 
     el('div', { class: 'head-row' },
       el('h1', null, '面談記録'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
@@ -342,24 +347,24 @@ async function renderRecords() {
 }
 
 async function runSearch(results, count) {
-  results.replaceChildren(el('p', { class: 'muted' }, '検索しています…'));
+  fill(results, el('p', { class: 'muted' }, '検索しています…'));
   try {
     const r = await api('searchRecords', state.search);
     count.textContent = r.total + '件' + (r.total > r.items.length ? '（新しい順に' + r.items.length + '件を表示）' : '') + '　※あなたが見られる記録だけが表示されます。';
-    results.replaceChildren(...(r.items.length ? r.items.map(recCard) : [el('p', { class: 'muted' }, '該当する記録はありません。')]));
+    fill(results, ...(r.items.length ? r.items.map(recCard) : [el('p', { class: 'muted' }, '該当する記録はありません。')]));
   } catch (e) {
-    results.replaceChildren(el('p', { class: 'msg err' }, e.message));
+    fill(results, el('p', { class: 'msg err' }, e.message));
   }
 }
 
 // ---------- 面談記録：詳細 ----------
 async function renderRecordDetail() {
   const view = $('view');
-  view.replaceChildren(el('p', { class: 'muted' }, '読み込み中…'));
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
   let r;
   try { r = (await api('getRecord', { id: state.recordId })).record; }
   catch (e) {
-    view.replaceChildren(el('p', { class: 'msg err' }, e.message), el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, '一覧へ戻る'));
+    fill(view, el('p', { class: 'msg err' }, e.message), el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, '一覧へ戻る'));
     return;
   }
   const cleanup = state.afterSave ? el('div', { class: 'notice' }, el('strong', null, '保存しました。'), 'スマホの録音ファイルと、AIとの会話を削除してください。') : null;
@@ -370,7 +375,7 @@ async function renderRecordDetail() {
     if (!window.confirm('この記録を削除しますか？一覧や検索に表示されなくなります。')) return;
     try { await api('adminDeleteRecord', { id: r.id }); go('records'); } catch (e) { window.alert(e.message); }
   });
-  view.replaceChildren(
+  fill(view, 
     el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('records') }, '← 面談記録の一覧へ'),
     cleanup,
     el('div', { class: 'card' },
@@ -386,9 +391,12 @@ async function renderRecordDetail() {
 
       el('h2', null, '面談内容'),
       el('div', { class: 'content' }, r.content || '（未入力）'),
+      r.themes ? el('h2', null, '話し合ったテーマ') : null,
+      r.themes ? el('div', { class: 'content' }, r.themes) : null,
       r.updated_at ? el('p', { class: 'muted' }, '最終更新：' + r.updated_at) : null,
       el('div', { class: 'actions' },
         r.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('recordForm', { id: r.id }) }, '編集する') : null,
+        r.can_report ? el('button', { type: 'button', class: 'btn', onclick: () => go('report', { id: r.id }) }, '報告書・LINE') : null,
         del)),
     participantsBox(r),
     r.issues ? issuesCard(r) : null,
@@ -468,7 +476,7 @@ async function renderIssues() {
   const officeSel = select('iOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
   officeSel.addEventListener('change', () => { state.issueFilter.office_id = officeSel.value; renderIssues(); });
   const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'ステータスで絞り込み' });
-  view.replaceChildren(
+  fill(view, 
     el('h1', null, '課題一覧'),
     el('p', { class: 'muted' }, '面談記録から切り出した課題です。元の面談記録を見られる方だけに表示されます。'),
     el('div', { class: 'card' }, field('事業所', officeSel), chips),
@@ -477,12 +485,12 @@ async function renderIssues() {
     const r = await api('listIssues', { status: f.status, office_id: f.office_id });
     const total = ISSUE_STATUSES.reduce((n, s) => n + (r.counts[s] || 0), 0);
     const opts = [['', 'すべて', total]].concat(ISSUE_STATUSES.map((s) => [s, s, r.counts[s] || 0]));
-    chips.replaceChildren(...opts.map(([v, label, n]) => el('button', { type: 'button', 'aria-pressed': String(f.status === v),
+    fill(chips, ...opts.map(([v, label, n]) => el('button', { type: 'button', 'aria-pressed': String(f.status === v),
       onclick: () => { state.issueFilter.status = v; renderIssues(); } }, label + ' ' + n)));
-    list.replaceChildren(...(r.items.length ? r.items.map((x) => issueBox(x, { reload: renderIssues, showRecord: true }))
+    fill(list, ...(r.items.length ? r.items.map((x) => issueBox(x, { reload: renderIssues, showRecord: true }))
       : [el('p', { class: 'muted' }, '該当する課題はありません。')]));
   } catch (e) {
-    list.replaceChildren(el('p', { class: 'msg err' }, e.message));
+    fill(list, el('p', { class: 'msg err' }, e.message));
   }
 }
 
@@ -565,6 +573,7 @@ const AI_PROMPT = [
   '【面談の種類】フォローアップ面談／新入職員面談／役職者面談 のどれか1つ',
   '【面談時間】分の数字だけ（例：30）',
   '【面談内容】要点を箇条書きで',
+  '【話し合ったテーマ】短い言葉で3〜5個、箇条書きで（例：夜勤の引き継ぎ）',
   '【課題】1行に1つ。なければ「なし」',
   '【次回面談予定日】話に出ていれば日付（例：2027年1月20日）。なければ「なし」',
   '',
@@ -613,6 +622,7 @@ function parseAi(text, heldRaw) {
   const dm = /(\d{1,3})/.exec(dur);
   out.duration = dm && !none(dur) ? Number(dm[1]) : 0;
   out.content = none(get('面談内容')) ? '' : get('面談内容');
+  out.themes = none(get('テーマ')) ? '' : get('テーマ');
   out.issues = none(get('課題')) ? [] : get('課題').split(/\n/).map((l) => l.replace(/^\s*([・\-\*●○■□]|\d+[\.\)．、]|[①-⑳])\s*/, '').trim()).filter((l) => l && !none(l));
   const nx = get('次回').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
   out.next = '';
@@ -660,7 +670,7 @@ function participantEditor(p, i, total, feelOpts) {
 
 async function renderRecordForm() {
   const view = $('view');
-  view.replaceChildren(el('p', { class: 'muted' }, '読み込み中…'));
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
   const editing = !!state.recordId;
   if (!editing && !(state.consents && state.consents.length)) { go('consentPrep'); return; }   // 新しい記録は、先に同意が必要
   let rec, offices, members, feelOpts, dict = [];
@@ -669,7 +679,7 @@ async function renderRecordForm() {
     dict = await api('dictList').then((x) => x.items).catch(() => []);
     if (editing) rec = (await api('getRecord', { id: state.recordId })).record;
   } catch (e) {
-    view.replaceChildren(el('p', { class: 'msg err' }, e.message));
+    fill(view, el('p', { class: 'msg err' }, e.message));
     return;
   }
   if (!editing) {
@@ -693,7 +703,7 @@ async function renderRecordForm() {
     const checked = new Set([...memberBox.querySelectorAll('input:checked')].map((x) => x.value).concat(memberBox.dataset.init ? [] : (rec.scope_members || [])));
     memberBox.dataset.init = '1';
     const list = members.filter((m) => m.email !== state.user.email && (m.allOffices || m.offices.includes(officeId)));
-    memberBox.replaceChildren(...(list.length ? list.map((m) =>
+    fill(memberBox, ...(list.length ? list.map((m) =>
       el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'member', value: m.email, checked: checked.has(m.email) }), m.name + '（' + m.roleLabel + '）'))
       : [el('p', { class: 'muted' }, officeId ? 'この事業所を見られる人がいません。' : '先に事業所を選んでください。')]));
   }
@@ -743,6 +753,8 @@ async function renderRecordForm() {
   const editors = parts.map((p, i) => participantEditor(p, i, parts.length, feelOpts));
   const contentArea = el('textarea', { id: 'fContent', maxlength: '20000' });
   contentArea.value = rec.content || '';
+  const themesArea = el('textarea', { id: 'fThemes', maxlength: '1000', style: 'min-height:90px', placeholder: '・夜勤の引き継ぎ\n・研修の進め方' });
+  themesArea.value = rec.themes || '';
   const kindSel = select('fKind', KINDS, rec.kind, '選んでください');
   const nextInput = el('input', { id: 'fNext', type: 'date', value: rec.next_raw || '' });
 
@@ -755,7 +767,7 @@ async function renderRecordForm() {
     const osBtns = [['iphone', 'iPhone'], ['android', 'Android']].map(([k, label]) => el('button', { type: 'button' }, label));
     const drawSteps = () => {
       osBtns.forEach((b, i) => b.setAttribute('aria-pressed', String((i === 0 ? 'iphone' : 'android') === os)));
-      steps.replaceChildren(...GUIDE[os].map((t) => el('li', null, t)));
+      fill(steps, ...GUIDE[os].map((t) => el('li', null, t)));
     };
     osBtns.forEach((b, i) => b.addEventListener('click', () => { os = i === 0 ? 'iphone' : 'android'; drawSteps(); }));
     drawSteps();
@@ -779,8 +791,9 @@ async function renderRecordForm() {
       if (r.kind) { kindSel.value = r.kind; filled.push('面談の種類'); }
       if (r.duration > 0 && r.duration <= 600) { setDuration(r.duration); filled.push('面談時間'); }
       if (r.content) { contentArea.value = r.content; filled.push('面談内容'); }
+      if (r.themes) { themesArea.value = r.themes; filled.push('話し合ったテーマ'); }
       if (r.next) { nextInput.value = r.next; filled.push('次回面談予定日'); }
-      issueCands.replaceChildren(...r.issues.map((t) => el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'newIssue', value: t, checked: true }), t)));
+      fill(issueCands, ...r.issues.map((t) => el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'newIssue', value: t, checked: true }), t)));
       if (r.issues.length) filled.push('課題の候補' + r.issues.length + '件');
       transcript.textContent = r.transcript;
       transBox.hidden = !r.transcript;
@@ -824,6 +837,7 @@ async function renderRecordForm() {
     el('h2', null, parts.length > 1 ? '参加者（' + parts.length + '名・同時面談）' : '対象者' + (legacy ? '' : '：' + parts[0].name)),
     ...editors,
     field('面談内容' + (parts.length > 1 ? '（全体）' : ''), contentArea),
+    field('話し合ったテーマ（箇条書き。LINEでの報告に使います）', themesArea),
     el('div', { class: 'field', hidden: false }, el('span', { style: 'font-size:14px;font-weight:600' }, '課題の候補（チェックしたものを、保存と同時に課題一覧に登録します）'), issueCands),
     legacy
       ? el('fieldset', { style: 'border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px' },
@@ -839,7 +853,7 @@ async function renderRecordForm() {
     el('p', { id: 'fMsg', class: 'msg', role: 'status' }));
   if (issueCands.childElementCount === 0) issueCands.append(el('p', { class: 'muted' }, 'AIの返事を振り分けると、ここに課題の候補が出ます。記録の画面からも追加できます。'));
 
-  view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), pasteBox, form);
+  fill(view, el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), pasteBox, form);
   if (legacy) { drawMembers(); $('fOffice').addEventListener('change', drawMembers); }
   drawDuration(false);
   $('fHeld').addEventListener('input', () => drawDuration(!otherBox.hidden));
@@ -848,7 +862,7 @@ async function renderRecordForm() {
     const data = {
       id: editing ? rec.id : '',
       consent_ids: editing ? [] : state.consents.map((c) => c.id),
-      held_at: $('fHeld').value, duration_min: duration, kind: kindSel.value, next_date: nextInput.value, content: contentArea.value,
+      held_at: $('fHeld').value, duration_min: duration, kind: kindSel.value, next_date: nextInput.value, content: contentArea.value, themes: themesArea.value,
       participants: editors.map((e) => e.value()),
       new_issues: [...form.querySelectorAll('input[name=newIssue]:checked')].map((x) => x.value),
     };
@@ -920,7 +934,7 @@ function startReconsent(r, p) {
 async function renderConsentPrep() {
   const view = $('view');
   let offices = [];
-  try { offices = await loadOffices(); } catch (e) { view.replaceChildren(el('p', { class: 'msg err' }, e.message)); return; }
+  try { offices = await loadOffices(); } catch (e) { fill(view, el('p', { class: 'msg err' }, e.message)); return; }
   const resume = state.consents && state.consents.length ? el('div', { class: 'notice' },
     el('div', null, '入力の途中の同意があります：' + state.consents.map((c) => c.subject_name).join('・') + ' さん（' + state.consents[0].office_name + '）'),
     el('div', { class: 'actions', style: 'margin-top:8px' },
@@ -960,7 +974,7 @@ async function renderConsentPrep() {
     state.consentDraft = { record_id: '', office_id: officeId, office_name: o ? o.name : '', names, index: 0, done: [] };
     go('consent');
   });
-  view.replaceChildren(el('h1', null, '面談を始める'), resume, form);
+  fill(view, el('h1', null, '面談を始める'), resume, form);
 }
 
 function setLocked(on) {
@@ -973,7 +987,7 @@ async function renderConsent() {
   const d = state.consentDraft;
   if (!d) { go('home'); return; }
   let members = [];
-  try { members = (await api('members')).members; } catch (e) { view.replaceChildren(el('p', { class: 'msg err' }, e.message)); return; }
+  try { members = (await api('members')).members; } catch (e) { fill(view, el('p', { class: 'msg err' }, e.message)); return; }
   setLocked(true);
   window.scrollTo(0, 0);
   const name = d.names[d.index];
@@ -1058,7 +1072,7 @@ async function renderConsent() {
   });
 
   const section = (title, ...kids) => el('section', { class: 'card' }, el('h2', null, title), ...kids);
-  view.replaceChildren(
+  fill(view, 
     el('h1', null, '面談の記録と共有についての確認'),
     el('p', { style: 'font-size:18px;font-weight:700' }, name + ' さん（' + d.office_name + '）' + (d.names.length > 1 ? '　' + (d.index + 1) + '／' + d.names.length + '人目' : '')),
     CONSENT_IS_DRAFT ? el('p', { class: 'muted' }, '※この説明文は確認中の案です。') : null,
@@ -1076,7 +1090,7 @@ async function renderConsent() {
 function renderPassNext() {
   const d = state.consentDraft;
   const next = d.names[d.index];
-  $('view').replaceChildren(el('div', { class: 'card', style: 'text-align:center;align-items:center;gap:16px' },
+  fill($('view'), el('div', { class: 'card', style: 'text-align:center;align-items:center;gap:16px' },
     el('h1', null, 'ありがとうございました'),
     el('p', { style: 'font-size:18px' }, '次の方（' + next + ' さん）に端末をお渡しください。'),
     el('p', { class: 'muted' }, (d.index) + '／' + d.names.length + '人が終わりました。'),
@@ -1105,7 +1119,7 @@ function renderHandback() {
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); btn.disabled = false; }
   });
   const d = state.consentDraft || { names: [] };
-  view.replaceChildren(
+  fill(view, 
     el('div', { class: 'card', style: 'text-align:center;align-items:center' },
       el('h1', null, h.quit ? '同意を取りやめました' : 'ありがとうございました'),
       el('p', null, '端末を担当者にお戻しください。')),
@@ -1113,6 +1127,217 @@ function renderHandback() {
       el('p', { class: 'muted' }, '担当者の方へ：Google Authenticatorに表示されている6桁の数字を入力してください。'),
       h.quit && got.length ? el('p', { class: 'notice' }, '同意した方：' + got.map((c) => c.subject_name).join('・') + '（' + got.length + '／' + d.names.length + '名）。戻ると、同意した方だけで記録を入力します。') : null,
       field('担当者の6桁コード', input), btn, msg));
+}
+
+// ---------- 報告書（A4・1枚）とLINE ----------
+function themeLines(r) {
+  const src = (r.themes || '').trim() || (r.content || '');
+  return src.split(/\n/).map((l) => l.replace(/^\s*([・\-\*●○■□]|\d+[\.\)．、]|[①-⑳])\s*/, '').trim()).filter(Boolean).slice(0, r.themes ? 10 : 5)
+    .map((l) => (l.length > 40 ? l.slice(0, 40) + '…' : l));
+}
+
+function feelText(p) {
+  const bits = [];
+  if (p.overall) bits.push(p.overall);
+  if (p.feelings && p.feelings.length) bits.push(p.feelings.join('、'));
+  return bits.join('：');
+}
+
+function lineText(r, withFeel, withNote) {
+  const lines = ['【面談報告】',
+    '日時：' + heldText(r),
+    '事業所：' + r.office_name,
+    '対象者：' + r.participants.map((p) => p.name + (p.job ? '（' + p.job + '）' : '')).join('、'),
+    '面談の種類：' + r.kind,
+    '担当：' + r.created_by_name,
+    '',
+    '■話し合ったテーマ'];
+  for (const t of themeLines(r)) lines.push('・' + t);
+  if (withFeel) {
+    const fl = r.participants.filter((p) => feelText(p) || (withNote && p.note));
+    if (fl.length) {
+      lines.push('', '■面談者の感触');
+      for (const p of fl) {
+        lines.push((r.participants.length > 1 ? p.name + '：' : '') + (feelText(p) || ''));
+        if (withNote && p.note) lines.push('（所感）' + p.note);
+      }
+    }
+  }
+  lines.push('', '■次回面談：' + (r.next_date || '未定'));
+  return lines.join('\n');
+}
+
+function a4Field(label, text, opts) {
+  const body = el('div', { class: 'a4-edit' + (opts && opts.pre ? ' pre' : ''), contenteditable: 'true', spellcheck: 'false' });
+  body.textContent = text || '';
+  return el('div', { class: 'a4-block' }, el('div', { class: 'a4-label' }, label), body);
+}
+
+async function renderReport() {
+  const view = $('view');
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
+  let r;
+  try { r = (await api('getRecord', { id: state.recordId })).record; }
+  catch (e) { fill(view, el('p', { class: 'msg err' }, e.message)); return; }
+  if (!r.can_report) { go('recordDetail', { id: r.id }); return; }
+  const today = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const todayText = today.getFullYear() + '年' + (today.getMonth() + 1) + '月' + today.getDate() + '日';
+  const many = r.participants.length > 1;
+
+  // ---- A4の報告書（その場で書き換えられる） ----
+  const toInput = el('input', { id: 'rpTo', maxlength: '60', autocomplete: 'off', placeholder: '例：〇〇市 障害福祉課 ご担当者様' });
+  const toLine = el('div', { class: 'a4-to a4-edit', contenteditable: 'true' }, '　　　　　　　　　　様');
+  toInput.addEventListener('input', () => { toLine.textContent = toInput.value ? toInput.value : '　　　　　　　　　　様'; });
+  const overview = el('table', { class: 'a4-table' }, el('tbody', null,
+    [['面談日時', heldText(r)], ['事業所', r.office_name],
+      ['対象者', r.participants.map((p) => p.name + (p.job ? '（' + p.job + '）' : '')).join('、') + (many ? '　［同時面談' + r.participants.length + '名］' : '')],
+      ['面談の種類', r.kind], ['担当（面談者）', r.created_by_name], ['次回面談予定', r.next_date || '未定']]
+      .map(([k, v]) => el('tr', null, el('th', null, k), el('td', { contenteditable: 'true', class: 'a4-edit' }, v)))));
+  const issuesText = (r.issues || []).map((x) => '・' + x.text + '（' + x.status + '）').join('\n') || 'なし';
+  const feelLines = r.participants.map((p) => (many ? p.name + '：' : '') + (feelText(p) || '―') + (p.note ? '\n　' + p.note : '')).join('\n');
+  const page = el('div', { class: 'a4' },
+    el('div', { class: 'a4-head' },
+      el('div', null, toLine),
+      el('div', { style: 'text-align:right' }, el('div', { class: 'a4-edit', contenteditable: 'true' }, todayText),
+        el('div', { class: 'a4-edit', contenteditable: 'true' }, '特定非営利活動法人 岐阜福祉事業支援友の会'),
+        el('div', { class: 'a4-edit', contenteditable: 'true' }, '教育部　' + state.user.name))),
+    el('h1', { class: 'a4-title a4-edit', contenteditable: 'true' }, '面談報告書'),
+    overview,
+    a4Field('面談の内容', r.content, { pre: true }),
+    a4Field('話し合ったテーマ', themeLines(r).map((t) => '・' + t).join('\n'), { pre: true }),
+    a4Field('課題と対応状況', issuesText, { pre: true }),
+    a4Field('面談者の所見', feelLines, { pre: true }),
+    a4Field('備考', '', { pre: true }));
+  const wrap = el('div', { class: 'a4-wrap' }, page);
+  const over = el('p', { class: 'msg', role: 'status' });
+  const fit = () => {
+    const w = wrap.clientWidth;
+    const scale = Math.min(1, w / 794);
+    page.style.transform = 'scale(' + scale + ')';
+    wrap.style.height = (1123 * scale) + 'px';
+    const tooLong = page.scrollHeight > 1123 + 2;
+    over.textContent = tooLong ? 'A4の1枚に収まっていません。文章を短くするか、「文字を小さく」を押してください。' : 'A4の1枚に収まっています。';
+    over.classList.toggle('err', tooLong);
+  };
+  page.addEventListener('input', fit);
+  let small = false;
+  const sizeBtn = el('button', { type: 'button', class: 'btn small' }, '文字を小さく');
+  sizeBtn.addEventListener('click', () => { small = !small; page.classList.toggle('small', small); sizeBtn.textContent = small ? '文字を標準に' : '文字を小さく'; fit(); });
+  const printBtn = el('button', { type: 'button', class: 'btn primary' }, '印刷する');
+  const pmsg = el('p', { class: 'msg', role: 'status' });
+  printBtn.addEventListener('click', async () => {
+    try { await api('reportLog', { id: r.id, kind: 'print', to: toInput.value }); }
+    catch (e) { pmsg.textContent = e.message; pmsg.classList.add('err'); return; }
+    document.body.classList.add('print-report');
+    const done = () => { document.body.classList.remove('print-report'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1500);
+  });
+
+  // ---- LINE用の短い文章 ----
+  const withFeel = el('input', { type: 'checkbox', checked: true });
+  const withNote = el('input', { type: 'checkbox' });
+  const lineArea = el('textarea', { id: 'rpLine', style: 'min-height:260px' });
+  const drawLine = () => { lineArea.value = lineText(r, withFeel.checked, withNote.checked); };
+  withFeel.addEventListener('change', drawLine); withNote.addEventListener('change', drawLine);
+  drawLine();
+  const lmsg = el('p', { class: 'msg', role: 'status' });
+  const lineBtn = el('button', { type: 'button', class: 'btn primary', style: 'background:#06c755;border-color:#06c755' }, 'LINEで送る');
+  lineBtn.addEventListener('click', async () => {
+    try { await api('reportLog', { id: r.id, kind: 'line' }); } catch (e) { lmsg.textContent = e.message; lmsg.classList.add('err'); return; }
+    // LINEアプリを開き、送る相手を選ぶ画面に文章を渡す
+    window.open('https://line.me/R/share?text=' + encodeURIComponent(lineArea.value), '_blank', 'noopener');
+    lmsg.classList.remove('err');
+    lmsg.textContent = 'LINEが開かない場合は「文章をコピー」を押し、LINEに貼り付けて送ってください。';
+  });
+  const copyBtn = el('button', { type: 'button', class: 'btn' }, '文章をコピー');
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(lineArea.value);
+      api('reportLog', { id: r.id, kind: 'copy' }).catch(() => {});
+      lmsg.classList.remove('err'); lmsg.textContent = 'コピーしました。LINEなどに貼り付けて送ってください。';
+    } catch (e) { lmsg.textContent = 'コピーできませんでした。文章を長押しして選び、コピーしてください。'; lmsg.classList.add('err'); }
+  });
+
+  fill(view, 
+    el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: r.id }) }, '← 記録に戻る'),
+    el('h1', null, '報告書・LINE'),
+    el('div', { class: 'notice' }, '報告書やLINEは、アプリの外に記録を出すものです。対象者が同意した範囲（' + r.scope_label + '）を超える相手に渡す場合は、事前にご本人の了承を得てください。印刷・送信・コピーは、管理者のログに残ります。'),
+    el('div', { class: 'card' },
+      el('h2', null, 'A4の報告書'),
+      field('宛先', toInput),
+      el('p', { class: 'muted' }, '下の報告書は、点線で囲まれた部分を押すとその場で書き直せます。書き直した内容はアプリには保存されず、印刷にだけ使われます。'),
+      el('div', { class: 'actions' }, printBtn, sizeBtn), over, pmsg),
+    wrap,
+    el('div', { class: 'card' },
+      el('h2', null, 'LINEで送る文章'),
+      el('p', { class: 'muted' }, '日時・面談時間・担当・話し合ったテーマだけの短い文章です。面談内容の本文は入りません。送る前に、下の欄で書き直せます。'),
+      el('label', { class: 'choice' }, withFeel, '面談者の感触を入れる'),
+      el('label', { class: 'choice' }, withNote, '所感（自由記入）も入れる'),
+      lineArea,
+      el('div', { class: 'actions' }, lineBtn, copyBtn), lmsg));
+  fit();
+  window.addEventListener('resize', fit, { once: true });
+}
+
+// ---------- 集計 ----------
+async function renderStats() {
+  const view = $('view');
+  const f = state.statsFilter || (state.statsFilter = { from: '', to: '', office_id: '' });
+  let offices = [];
+  try { offices = await loadOffices(); } catch (e) { /* 下で表示 */ }
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  const now = new Date();
+  const fyStart = new Date(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1, 3, 1);
+  const quick = [
+    ['今月', ymd(new Date(now.getFullYear(), now.getMonth(), 1)), ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0))],
+    ['先月', ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)), ymd(new Date(now.getFullYear(), now.getMonth(), 0))],
+    ['今年度', ymd(fyStart), ymd(new Date(fyStart.getFullYear() + 1, 2, 31))],
+    ['すべて', '', ''],
+  ];
+  const result = el('div', { class: 'list' }, el('p', { class: 'muted' }, '集計しています…'));
+  const from = el('input', { id: 'stFrom', type: 'date', value: f.from });
+  const to = el('input', { id: 'stTo', type: 'date', value: f.to });
+  const office = select('stOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
+  const run = () => { state.statsFilter = { from: from.value, to: to.value, office_id: office.value }; renderStats(); };
+  fill(view, 
+    el('h1', null, '集計'),
+    el('p', { class: 'muted' }, 'あなたが見られる面談記録だけで数えています。'),
+    el('div', { class: 'card' },
+      el('div', { class: 'chips' }, quick.map(([label, a, b]) => el('button', { type: 'button', 'aria-pressed': String(f.from === a && f.to === b),
+        onclick: () => { from.value = a; to.value = b; run(); } }, label))),
+      el('div', { class: 'grid' }, field('期間（から）', from), field('期間（まで）', to), field('事業所', office)),
+      el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: run }, '集計する'))),
+    result);
+  let r;
+  try { r = await api('stats', f); } catch (e) { fill(result, el('p', { class: 'msg err' }, e.message)); return; }
+  const hm = (m) => (m >= 60 ? Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '') : m + '分');
+  const bars = (title, rows, opts) => {
+    const max = Math.max(1, ...rows.map((x) => x.count));
+    return el('div', { class: 'card' }, el('h2', null, title),
+      rows.length ? el('div', { class: 'bars' }, rows.map((x) => el('div', { class: 'bar-row' },
+        el('div', { class: 'bar-label' }, opts && opts.label ? opts.label(x) : x.key),
+        el('div', { class: 'bar-track' }, el('div', { class: 'bar-fill' + (opts && opts.warn && opts.warn(x) ? ' warn' : ''), style: 'width:' + Math.round(x.count / max * 100) + '%' })),
+        el('div', { class: 'bar-num' }, x.count + (opts && opts.unit ? opts.unit : '件') + (x.minutes != null ? '・' + hm(x.minutes) : '')))))
+        : el('p', { class: 'muted' }, 'データがありません。'));
+  };
+  const t = r.total;
+  fill(result, 
+    el('div', { class: 'stat-tiles' },
+      [['面談の件数', t.records + '件'], ['面談した人数（延べ）', t.people + '人'], ['面談時間の合計', hm(t.minutes)],
+        ['1件あたりの平均', t.records ? hm(Math.round(t.minutes / t.records)) : '―'], ['同時面談', t.groups + '件'], ['要フォローの記録', t.concern + '件']]
+        .map(([k, v]) => el('div', { class: 'stat-tile' }, el('div', { class: 'muted' }, k), el('div', { class: 'stat-num' }, v)))),
+    bars('面談の種類別', r.by_kind),
+    bars('事業所別', r.by_office),
+    bars('月別', r.by_month, { label: (x) => x.key.replace('-', '年') + '月' }),
+    bars('担当者別', r.by_staff),
+    bars('職種別（延べ人数）', r.by_job.filter((x) => x.count), { unit: '人' }),
+    bars('全体の感触（延べ人数）', r.overall, { unit: '人', warn: (x) => x.key === '気になる' }),
+    bars('面談者が気づいたこと（多い順）', r.feelings, { unit: '人' }),
+    bars('課題の対応状況', r.issues, { warn: (x) => x.key === 'その他の助言・対応が必要' }));
 }
 
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
@@ -1123,7 +1348,7 @@ function renderAdmin() {
   const isAdmin = state.user.role === 'admin';
   const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
-  view.replaceChildren(
+  fill(view, 
     el('h1', null, '管理'),
     el('p', { class: 'muted' }, isAdmin ? 'この画面は管理者だけに表示されます（教育部には「見るだけの方の登録」だけが表示されます）。'
       : '理事・統括など、見るだけの方のGmailと、見られる事業所を登録します。登録・変更・停止はすべて管理者に記録されます。'),
@@ -1133,7 +1358,7 @@ function renderAdmin() {
   );
   body.append(el('p', { class: 'muted' }, '読み込み中…'));
   const loaders = { users: adminUsers, offices: adminOffices, dict: adminDict, logs: adminLogs };
-  loaders[state.adminTab](body).catch((e) => body.replaceChildren(el('p', { class: 'msg err' }, e.message)));
+  loaders[state.adminTab](body).catch((e) => fill(body, el('p', { class: 'msg err' }, e.message)));
 }
 
 function roleSelect(id, roles, value, disabled) {
@@ -1206,7 +1431,7 @@ async function adminUsers(box) {
         try { await api('manageUpdateUser', { email: u.email, offices: checks.value() }); renderAdmin(); }
         catch (e) { setMsg(msgId, e.message, true); }
       });
-      editor.replaceChildren(el('strong', null, u.name + 'さんが見られる事業所'), checks, el('div', { class: 'actions' }, save,
+      fill(editor, el('strong', null, u.name + 'さんが見られる事業所'), checks, el('div', { class: 'actions' }, save,
         el('button', { type: 'button', class: 'btn small', onclick: () => { editor.hidden = true; } }, 'やめる')));
       editor.hidden = false;
     });
@@ -1227,7 +1452,7 @@ async function adminUsers(box) {
       el('p', { id: msgId, class: 'msg', role: 'status', style: 'flex-basis:100%' }));
   });
 
-  box.replaceChildren(form, el('h2', null, '登録されている' + (r.isAdmin ? '利用者' : '見るだけの方') + '（' + r.users.length + '名）'), ...rows);
+  fill(box, form, el('h2', null, '登録されている' + (r.isAdmin ? '利用者' : '見るだけの方') + '（' + r.users.length + '名）'), ...rows);
 }
 
 async function adminOffices(box) {
@@ -1255,7 +1480,7 @@ async function adminOffices(box) {
         el('span', { class: 'badge' + (o.active ? '' : ' off') }, o.active ? '表示中' : '非表示')),
       btn);
   });
-  box.replaceChildren(form, el('p', { class: 'muted' }, '非表示にしても、過去の記録は残ります。'), ...rows);
+  fill(box, form, el('p', { class: 'muted' }, '非表示にしても、過去の記録は残ります。'), ...rows);
 }
 
 async function adminDict(box) {
@@ -1283,7 +1508,7 @@ async function adminDict(box) {
       el('div', { class: 'main' }, el('span', { class: 'muted' }, x.wrong), '　→　', el('span', { class: 'name' }, x.right), el('div', { class: 'sub' }, '登録：' + x.by)),
       del);
   });
-  box.replaceChildren(form, el('h2', null, '登録されている用語（' + r.items.length + '件）'), ...(rows.length ? rows : [el('p', { class: 'muted' }, 'まだありません。')]));
+  fill(box, form, el('h2', null, '登録されている用語（' + r.items.length + '件）'), ...(rows.length ? rows : [el('p', { class: 'muted' }, 'まだありません。')]));
 }
 
 async function adminLogs(box) {
@@ -1298,7 +1523,7 @@ async function adminLogs(box) {
           el('td', null, l.action),
           el('td', null, l.detail)))
         : el('tr', null, el('td', { colspan: '4' }, 'まだ記録はありません。')))));
-  box.replaceChildren(el('p', { class: 'muted' }, '新しい順に最大300件を表示しています。'), table);
+  fill(box, el('p', { class: 'muted' }, '新しい順に最大300件を表示しています。'), table);
 }
 
 // ---------- 起動 ----------
