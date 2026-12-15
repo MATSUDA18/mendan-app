@@ -123,6 +123,7 @@ async function api(action, data) {
   const json = await call(action, data);
   if (!json.ok) {
     if (json.code === 'auth') { signOut(json.error, true); }
+    else if (json.code === 'needcode') { openUpgrade(); }
     else if (json.code === 'restart') { restartLogin(json.error); }
     throw new Error(json.error || 'エラーが起きました。');
   }
@@ -144,7 +145,7 @@ function initGoogle() {
 async function onGoogle(resp) {
   setMsg('loginMsg', '確認しています…');
   try {
-    const r = await api('login', { idToken: resp.credential });
+    const r = await api('login', { idToken: resp.credential, mode: VIEW_MODE ? 'view' : '' });
     setMsg('loginMsg', '');
     if (r.step === 'done') { finishLogin(r); return; }   // 見るだけの方はGmailだけで完了
     state.pending = r.pending;
@@ -217,13 +218,17 @@ function signOut(message, isErr) {
 function startApp() {
   $('whoName').textContent = state.user.name + '（' + state.user.roleLabel + '）';
   for (const b of document.querySelectorAll('[data-admin-only]')) b.hidden = VIEW_MODE || !WRITER_ROLES.includes(state.user.role);
+  // 教育部の方：見る用の画面、または6桁コードなしでログインしているときは「記録する」ボタン
+  const rec = $('recBtn');
+  if (rec) rec.hidden = !(canWriteRole() && (VIEW_MODE || state.user.view));
+  if (!VIEW_MODE && state.user.view && canWriteRole()) setTimeout(openUpgrade, 0);
   show('app');
   drawWatermark();
   go('home');
 }
 
 function canWriteRole() { return !!(state.user && WRITER_ROLES.includes(state.user.role)); }
-function canWrite() { return !VIEW_MODE && state.user && WRITER_ROLES.includes(state.user.role); }
+function canWrite() { return !VIEW_MODE && state.user && !state.user.view && WRITER_ROLES.includes(state.user.role); }
 // 見る用では、サーバーが「変更できる」と答えても、変更のボタンは出さない
 function viewOnly(json) {
   if (!VIEW_MODE || !json || typeof json !== 'object') return json;
@@ -318,7 +323,7 @@ async function renderHome() {
     todaySub);
   const viewBar = VIEW_MODE ? el('div', { class: 'view-bar' },
     el('span', null, el('strong', null, '見る用の画面です。'), '入力や変更のボタンは表示されません。'),
-    canWriteRole() ? el('a', { class: 'btn small', href: appBaseUrl() }, '入力する画面へ') : null) : null;
+    canWriteRole() ? el('button', { type: 'button', class: 'btn small primary', onclick: openUpgrade }, '記録する画面へ（6桁コード）') : null) : null;
   fill(view,
     viewBar,
     hero,
@@ -1728,7 +1733,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第13段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第14段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2357,6 +2362,35 @@ function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, Math.max(1
 const HOME_ICON_KEY = 'mendanHomeIconDone';
 function homeIconDone() { try { return localStorage.getItem(HOME_ICON_KEY) === '1'; } catch (e) { return false; } }
 function setHomeIconDone(v) { try { if (v) localStorage.setItem(HOME_ICON_KEY, '1'); else localStorage.removeItem(HOME_ICON_KEY); } catch (e) { /* 覚えられなくても続ける */ } }
+// 見る用 → 記録する画面へ。6桁コードを入れると、同じログインのまま記録できるようになる
+function openUpgrade() {
+  if (document.querySelector('.upgrade-overlay')) return;
+  const input = el('input', { id: 'upCode', class: 'code-input', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', pattern: '[0-9 ]*', 'aria-label': '6桁コード' });
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const ok = el('button', { type: 'submit', class: 'btn primary' }, '記録する画面へ切り替える');
+  const close = () => { overlay.remove(); if (!VIEW_MODE && state.user && state.user.view) location.href = appBaseUrl() + '?mode=view'; };
+  const form = el('form', { class: 'card upgrade-card' },
+    el('h2', null, '記録する画面へ'),
+    el('p', null, '記録や変更をするには、6桁コードを入力してください。Google Authenticator に出ている、いちばん新しい数字です。'),
+    input, el('div', { class: 'actions' }, ok, el('button', { type: 'button', class: 'btn', onclick: close }, VIEW_MODE ? 'やめる' : '見る用に戻る')), msg);
+  const overlay = el('div', { class: 'upgrade-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': '6桁コードの入力' }, form);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const code = input.value.replace(/\D/g, '');
+    if (code.length !== 6) { msg.textContent = '6桁の数字を入力してください。'; msg.classList.add('err'); return; }
+    ok.disabled = true; msg.classList.remove('err'); msg.textContent = '確かめています…';
+    try {
+      const r = await api('upgradeSession', { code });
+      state.user = r.user;
+      overlay.remove();
+      if (VIEW_MODE) location.href = appBaseUrl();
+      else startApp();
+    } catch (e) { msg.textContent = e.message; msg.classList.add('err'); ok.disabled = false; input.select(); }
+  });
+  document.body.append(overlay);
+  input.focus();
+}
+
 const VIEW_ICON_KEY = 'mendanViewIconDone';
 function viewIconDone() { try { return localStorage.getItem(VIEW_ICON_KEY) === '1'; } catch (e) { return false; } }
 function setViewIconDone(v) { try { if (v) localStorage.setItem(VIEW_ICON_KEY, '1'); else localStorage.removeItem(VIEW_ICON_KEY); } catch (e) { /* 覚えられなくても続ける */ } }
@@ -2436,7 +2470,7 @@ function viewIconCard(where) {
       el('img', { src: 'icon-view-192.png', alt: '見る用のアイコン', width: 72, height: 72, class: 'hi-icon' }),
       el('div', null,
         el('h2', null, where === 'home' ? 'この画面をホーム画面に追加すると、「見る用」のアイコンができます' : '「見る用」のアイコン（教育部の方向け）'),
-        el('p', { class: 'muted' }, '結果・進み具合・予定をさっと見るための入口です。入力や変更のボタンが出ないので、見るだけのときに便利です。ログインは今までと同じです（教育部の方は6桁コードも必要です）。'))),
+        el('p', { class: 'muted' }, '結果・進み具合・予定をさっと見るための入口です。Gmailだけでログインでき、6桁コードはいりません。記録や変更をするときは、上の「記録する」を押して6桁コードを入れると切り替わります。'))),
     mine && where === 'home' ? el('h3', null, 'この端末（' + mine[0] + '）の場合') : null,
     el('ol', { class: 'steps' }, steps.map((t) => el('li', null, t))),
     el('p', { class: 'muted', style: 'word-break:break-all' }, '見る用のアドレス：' + viewUrl),
@@ -2850,6 +2884,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   for (const b of document.querySelectorAll('nav [data-view]')) b.addEventListener('click', () => go(b.dataset.view));
   $('logoutBtn').addEventListener('click', () => signOut('ログアウトしました。', false));
+  $('recBtn').addEventListener('click', openUpgrade);
 
   // 右クリック禁止（記録の持ち出し防止のため）
   document.addEventListener('contextmenu', (ev) => { if (state.token) ev.preventDefault(); });

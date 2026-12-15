@@ -250,6 +250,9 @@ section[data-screen="login"] > .wrap > .muted{color:#1f2a28;background:rgba(255,
 .home-icon.slim{padding:12px 16px}
 /* 見る用 */
 html.view-mode header.top .brand::after{content:"見る用";display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;background:#fff;color:#2f6b64;font-size:13px;font-weight:700;vertical-align:middle}
+#recBtn{background:#fff;color:#2f6b64;border:1px solid #fff;border-radius:8px;padding:8px 14px;min-height:40px;font-weight:700;cursor:pointer}
+.upgrade-overlay{position:fixed;inset:0;z-index:60;background:rgba(20,40,35,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.upgrade-card{width:min(420px,100%);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 .view-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;background:rgba(255,255,255,.9);border:1px solid #cfe0d8;border-left:6px solid #2f6b64;border-radius:12px;padding:10px 14px;font-size:14px}
 .home-icon.view{border-left:6px solid #2f6b64}
 /* 研修の予定（面談とは別の色）・新しい方への案内・ほかのアプリ */
@@ -349,7 +352,7 @@ html.view-mode header.top .brand::after{content:"見る用";display:inline-block
       <button type="button" data-view="stats">集計</button>
       <button type="button" data-view="admin" data-admin-only hidden>管理</button>
     </nav>
-    <div class="who"><span id="whoName"></span><button type="button" id="logoutBtn">ログアウト</button></div>
+    <div class="who"><span id="whoName"></span><button type="button" id="recBtn" hidden>記録する</button><button type="button" id="logoutBtn">ログアウト</button></div>
   </header>
   <main id="view" class="wrap protected"></main>
   <div id="wm" aria-hidden="true"></div>
