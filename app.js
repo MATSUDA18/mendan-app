@@ -525,8 +525,17 @@ async function renderIssues() {
     const opts = [['', 'すべて', total]].concat(ISSUE_STATUSES.map((s) => [s, s, r.counts[s] || 0]));
     fill(chips, ...opts.map(([v, label, n]) => el('button', { type: 'button', 'aria-pressed': String(f.status === v),
       onclick: () => { state.issueFilter.status = v; renderIssues(); } }, label + ' ' + n)));
-    fill(list, ...(r.items.length ? r.items.map((x) => issueBox(x, { reload: renderIssues, showRecord: true }))
+    const statuses = r.statuses || ISSUE_STATUSES;
+    const offName = (offices.find((o) => o.id === f.office_id) || {}).name;
+    const byOff = (r.by_office || []).filter((x) => !f.office_id || x.office === offName);
+    const chartsCard = total ? el('div', { class: 'viz-grid' },
+      vizCard('対応状況の割合', null, donutChart(statuses.map((st) => ({ key: st, count: r.counts[st] || 0 })), (k) => ISSUE_COLORS[k], { label: '課題の対応状況', icon: (k) => ISSUE_ICONS[k] })),
+      byOff.length ? vizCard('事業所ごとの課題', null,
+        legend(statuses.map((st) => [ISSUE_ICONS[st] + ' ' + st, ISSUE_COLORS[st]])),
+        stackedBarsH(byOff.map((x) => x.office), statuses, (o, st) => ((byOff.find((x) => x.office === o) || {}).counts || {})[st] || 0, (st) => ISSUE_COLORS[st], { label: '事業所ごとの課題' })) : null) : null;
+    fill(list, chartsCard, ...(r.items.length ? r.items.map((x) => issueBox(x, { reload: renderIssues, showRecord: true }))
       : [el('p', { class: 'muted' }, '該当する課題はありません。')]));
+    drawCharts();
   } catch (e) {
     fill(list, el('p', { class: 'msg err' }, e.message));
   }
@@ -1636,21 +1645,352 @@ async function renderStats() {
         el('div', { class: 'bar-num' }, x.count + (opts && opts.unit ? opts.unit : '件') + (x.minutes != null ? '・' + hm(x.minutes) : '')))))
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
+  if (!r.kinds || !r.month_kind) {
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第10段階に更新してください。'));
+    return;
+  }
   const t = r.total;
+  const kindColor = (k) => VIZ.series[Math.max(0, r.kinds.indexOf(k)) % 3];
+  const kinds = r.kinds.filter((k) => r.by_kind.some((x) => x.key === k));
+  const kindLegend = legend(kinds.map((k) => [k, kindColor(k)]));
+  const months = r.by_month.map((x) => x.key);
+  const mk = {}; for (const x of r.month_kind) mk[x.a + '|' + x.b] = x.count;
+  const ok_ = {}; for (const x of r.office_kind) ok_[x.a + '|' + x.b] = x.count;
+  const om = {}; for (const x of r.office_month) om[x.office + '|' + x.month] = x;
+  const oi = {}; for (const x of r.office_issue) oi[x.a + '|' + x.b] = x.count;
+  const officeNames = r.by_office.map((x) => x.key);
+  const issueOffices = officeNames.filter((o) => r.issue_statuses.some((s) => oi[o + '|' + s]));
+  const empty = (msg) => el('p', { class: 'muted' }, msg || 'データがありません。');
+  if (!t.records) {
+    fill(result, el('div', { class: 'card' }, empty('この条件に当てはまる面談記録はありません。')));
+    return;
+  }
   fill(result,
     el('div', { class: 'stat-tiles' },
       [['面談の件数', t.records + '件'], ['面談した人数（延べ）', t.people + '人'], ['面談時間の合計', hm(t.minutes)],
         ['1件あたりの平均', t.records ? hm(Math.round(t.minutes / t.records)) : '―'], ['同時面談', t.groups + '件'], ['要フォローの記録', t.concern + '件']]
         .map(([k, v]) => el('div', { class: 'stat-tile' }, el('div', { class: 'muted' }, k), el('div', { class: 'stat-num' }, v)))),
-    bars('面談の種類別', r.by_kind),
-    bars('事業所別', r.by_office),
-    bars('月別', r.by_month, { label: (x) => x.key.replace('-', '年') + '月' }),
-    bars('担当者別', r.by_staff),
-    bars('職種別（延べ人数）', r.by_job.filter((x) => x.count), { unit: '人' }),
-    bars('全体の感触（延べ人数）', r.overall, { unit: '人', warn: (x) => x.key === '気になる' }),
-    bars('面談者が気づいたこと（多い順）', r.feelings, { unit: '人' }),
-    bars('課題の対応状況', r.issues, { warn: (x) => x.key === 'その他の助言・対応が必要' }));
+    r.archived.records ? el('p', { class: 'notice' }, 'このうち ' + r.archived.records + ' 件（' + monthLabel(r.archived.first) + '〜' + monthLabel(r.archived.last) + '）は、保存期間を過ぎて削除した記録の統計です。統計は数だけを残しているので、月単位で集計し、散布図には出ません。') : null,
+
+    vizCard('月ごとの面談件数', '棒の高さが件数、色が面談の種類です。',
+      kindLegend,
+      stackedColumns(months, kinds, (m, k) => mk[m + '|' + k] || 0, kindColor, { label: '月ごとの面談件数', catLabel: monthLabel, tick: shortMonth }),
+      tableView(['月'].concat(kinds, ['合計']), months.map((m) => [monthLabel(m)].concat(kinds.map((k) => mk[m + '|' + k] || 0), [kinds.reduce((n, k) => n + (mk[m + '|' + k] || 0), 0)])))),
+
+    el('div', { class: 'viz-grid' },
+      vizCard('面談の種類', null, donutChart(r.kinds.map((k) => ({ key: k, count: (r.by_kind.find((x) => x.key === k) || {}).count || 0 })), kindColor, { label: '面談の種類' })),
+      vizCard('職種（延べ人数）', null, donutChart(r.by_job.filter((x) => x.count), (k) => VIZ.series[Math.max(0, r.jobs.indexOf(k)) % 8], { unit: '人', label: '職種' })),
+      vizCard('全体の感触（延べ人数）', '面談した方ごとに、担当者が選んだ全体の感触です。',
+        donutChart(r.overall, (k) => FEEL_COLORS[k], { unit: '人', label: '全体の感触', icon: (k) => FEEL_ICONS[k] })),
+      vizCard('課題の対応状況', null,
+        donutChart(r.issues, (k) => ISSUE_COLORS[k], { label: '課題の対応状況', icon: (k) => ISSUE_ICONS[k] }))),
+
+    vizCard('事業所ごとの面談件数', '棒の長さが件数、色が面談の種類です。',
+      kindLegend.cloneNode(true),
+      stackedBarsH(officeNames, kinds, (o, k) => ok_[o + '|' + k] || 0, kindColor, { label: '事業所ごとの面談件数' }),
+      tableView(['事業所'].concat(kinds, ['合計', '面談時間']), r.by_office.map((x) => [x.key].concat(kinds.map((k) => ok_[x.key + '|' + k] || 0), [x.count, hm(x.minutes)])))),
+
+    vizCard('事業所 × 月（バブル図）', '横が月、縦が事業所です。円の大きさが面談件数、色の濃さが「要フォロー」の割合です（白抜き＝要フォローなし）。どこで・いつ面談が多く、気になる方が多かったかを1枚で見られます。',
+      el('div', { class: 'viz-legend' },
+        el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:#fff;border:2px solid ' + VIZ.seq[3] }), '要フォローなし'),
+        el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:' + VIZ.seq[3] }), '少し'),
+        el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:' + VIZ.seq[6] }), '多い'),
+        el('span', { class: 'viz-key muted' }, '円が大きいほど件数が多い')),
+      bubbleMatrix(officeNames, months, (o, m) => om[o + '|' + m]),
+      tableView(['事業所', '月', '面談件数', '要フォロー', '割合'], r.office_month.slice().sort((a, b) => (officeNames.indexOf(a.office) - officeNames.indexOf(b.office)) || (a.month < b.month ? -1 : 1))
+        .map((x) => [x.office, monthLabel(x.month), x.count, x.concern, pct(x.concern, x.count)]))),
+
+    vizCard('面談ごとの散布図', '1つの点が1回の面談です。横が面談日、縦が面談時間、点の大きさが人数（同時面談ほど大きい）、色が全体の感触です。長くかかった面談や、気になる方が続いた時期が見つけやすくなります。',
+      legend([['○ 良い', FEEL_COLORS['良い']], ['－ ふつう', FEEL_COLORS['ふつう']], ['! 気になる', FEEL_COLORS['気になる']], ['感触の入力なし', VIZ.empty]]),
+      r.points.length ? scatterPlot(r.points) : empty('今ある面談記録がありません（保存期間を過ぎた分は散布図に出ません）。'),
+      r.points.length ? tableView(['面談日', '事業所', '種類', '時間', '人数', '感触'], r.points.slice().sort((a, b) => (a.day < b.day ? -1 : 1))
+        .map((p) => [p.day.replace(/-/g, '/'), p.office, p.kind, p.minutes ? p.minutes + '分' : '―', p.people + '人', p.overall || '―'])) : null),
+
+    issueOffices.length ? vizCard('事業所ごとの課題の対応状況', '色が対応状況です。「その他の助言・対応が必要」が多い事業所から手当てできます。',
+      legend(r.issue_statuses.map((st) => [ISSUE_ICONS[st] + ' ' + st, ISSUE_COLORS[st]])),
+      stackedBarsH(issueOffices, r.issue_statuses, (o, st) => oi[o + '|' + st] || 0, (st) => ISSUE_COLORS[st], { label: '事業所ごとの課題' }),
+      tableView(['事業所'].concat(r.issue_statuses), issueOffices.map((o) => [o].concat(r.issue_statuses.map((st) => oi[o + '|' + st] || 0))))) : null,
+
+    el('div', { class: 'viz-grid' },
+      bars('担当者別', r.by_staff),
+      bars('面談者が気づいたこと（多い順）', r.feelings, { unit: '人' })));
+  drawCharts();
 }
+
+// ---------- グラフ（外部の部品は使わず、SVGで描く） ----------
+// 色：検証済みの基準色。種類などの区別＝青・オレンジ・水色…の順。状態（良い／要対応など）＝状態の色＋必ず文字を添える
+const VIZ = {
+  series: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
+  seq: ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'],
+  good: '#0aac23', warning: '#fbb315', serious: '#f18a59', critical: '#dc3c3d', neutral: '#9a9a9a', empty: '#e3e3e3',
+  ink: '#191919', ink2: '#666666', grid: '#e7e7e7', axis: '#c2c2c2',
+};
+const FEEL_COLORS = { '良い': VIZ.good, 'ふつう': VIZ.neutral, '気になる': VIZ.critical, '': VIZ.empty };
+const ISSUE_COLORS = { '継続して面談を実施': VIZ.warning, 'その他の助言・対応が必要': VIZ.critical, '解決済み': VIZ.good };
+const ISSUE_ICONS = { '継続して面談を実施': '↻', 'その他の助言・対応が必要': '!', '解決済み': '✓' };
+const FEEL_ICONS = { '良い': '○', 'ふつう': '－', '気になる': '!', '': '' };
+
+function sv(tag, attrs, ...children) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) { if (v != null && v !== false) e.setAttribute(k, v); }
+  for (const c of children.flat()) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+
+// 点や棒に指を置く・マウスを乗せると、数を小さな吹き出しで表示
+let vizTip = null;
+function tipShow(ev, text) {
+  if (!vizTip) { vizTip = el('div', { class: 'viz-tip', role: 'status' }); document.body.append(vizTip); }
+  vizTip.textContent = text;
+  vizTip.hidden = false;
+  const x = ev.clientX, y = ev.clientY;
+  const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
+  vizTip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)) + 'px';
+  vizTip.style.top = (y - h - 14 < 8 ? y + 18 : y - h - 14) + 'px';
+}
+function tipHide() { if (vizTip) vizTip.hidden = true; }
+function tipOn(node, text) {
+  node.setAttribute('tabindex', '0');
+  node.setAttribute('aria-label', text);
+  node.classList.add('viz-hit');
+  node.addEventListener('pointerenter', (e) => tipShow(e, text));
+  node.addEventListener('pointermove', (e) => tipShow(e, text));
+  node.addEventListener('pointerleave', tipHide);
+  node.addEventListener('click', (e) => { e.stopPropagation(); tipShow(e, text); });
+  node.addEventListener('focus', () => { const r = node.getBoundingClientRect(); tipShow({ clientX: r.left + r.width / 2, clientY: r.top }, text); });
+  node.addEventListener('blur', tipHide);
+  return node;
+}
+document.addEventListener('click', tipHide);
+window.addEventListener('scroll', tipHide, { passive: true });
+
+function legend(items) {
+  return el('div', { class: 'viz-legend' }, items.map(([label, color, extra]) =>
+    el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:' + color }), label, extra ? el('span', { class: 'muted' }, extra) : null)));
+}
+
+function tableView(head, rows) {
+  return el('details', { class: 'viz-table' }, el('summary', null, '表で見る'),
+    el('div', { class: 'table-box' }, el('table', null,
+      el('thead', null, el('tr', null, head.map((h) => el('th', null, h)))),
+      el('tbody', null, rows.map((r) => el('tr', null, r.map((c, i) => el('td', { style: i ? 'text-align:right;font-variant-numeric:tabular-nums' : null }, c))))))));
+}
+
+// 幅に合わせて描き直すグラフの置き場
+const vizCharts = new Set();
+function chartBox(draw) {
+  const box = el('div', { class: 'viz-box' });
+  box._draw = draw;
+  vizCharts.add(box);
+  return box;
+}
+function drawCharts() {
+  for (const box of [...vizCharts]) {
+    if (!box.isConnected) { vizCharts.delete(box); continue; }
+    const w = Math.max(260, Math.floor(box.clientWidth));
+    if (box._w === w) continue;
+    box._w = w;
+    box.replaceChildren(box._draw(w));
+  }
+}
+let vizResize = 0;
+window.addEventListener('resize', () => { clearTimeout(vizResize); vizResize = setTimeout(drawCharts, 150); });
+
+function vizCard(title, note, ...body) {
+  return el('div', { class: 'card viz-card' }, el('h2', null, title), note ? el('p', { class: 'muted viz-note' }, note) : null, ...body);
+}
+function pct(n, total) { return total ? Math.round(n / total * 100) + '%' : '0%'; }
+const monthLabel = (m) => m.slice(0, 4) + '年' + Number(m.slice(5, 7)) + '月';
+const shortMonth = (m, i, all) => (i === 0 || m.slice(5, 7) === '01' || all[i - 1].slice(0, 4) !== m.slice(0, 4) ? m.slice(2, 4) + '/' : '') + Number(m.slice(5, 7));
+
+// 円グラフ（ドーナツ型）：全体のうちの割合を見るとき
+function donutChart(rows, colorOf, opts) {
+  const o = opts || {};
+  const total = rows.reduce((n, x) => n + x.count, 0);
+  const unit = o.unit || '件';
+  const size = 190, r = 80, rin = 52, cx = size / 2, cy = size / 2;
+  const svg = sv('svg', { viewBox: '0 0 ' + size + ' ' + size, width: size, height: size, role: 'img', 'aria-label': (o.label || '') + ' 合計' + total + unit });
+  if (!total) {
+    svg.append(sv('circle', { cx, cy, r: (r + rin) / 2, fill: 'none', stroke: VIZ.empty, 'stroke-width': r - rin }));
+  } else {
+    let a0 = -Math.PI / 2;
+    const live = rows.filter((x) => x.count);
+    for (const x of live) {
+      const a1 = a0 + (x.count / total) * Math.PI * 2;
+      const big = a1 - a0 > Math.PI ? 1 : 0;
+      const p = (rad, ang) => [cx + rad * Math.cos(ang), cy + rad * Math.sin(ang)].map((v) => v.toFixed(2)).join(' ');
+      const d = live.length === 1
+        ? 'M ' + p(r, 0) + ' A ' + r + ' ' + r + ' 0 1 1 ' + p(r, Math.PI) + ' A ' + r + ' ' + r + ' 0 1 1 ' + p(r, 0) + ' M ' + p(rin, 0) + ' A ' + rin + ' ' + rin + ' 0 1 0 ' + p(rin, Math.PI) + ' A ' + rin + ' ' + rin + ' 0 1 0 ' + p(rin, 0) + ' Z'
+        : 'M ' + p(r, a0) + ' A ' + r + ' ' + r + ' 0 ' + big + ' 1 ' + p(r, a1) + ' L ' + p(rin, a1) + ' A ' + rin + ' ' + rin + ' 0 ' + big + ' 0 ' + p(rin, a0) + ' Z';
+      svg.append(tipOn(sv('path', { d, fill: colorOf(x.key), stroke: '#fff', 'stroke-width': 2, 'fill-rule': 'evenodd' }), x.key + '：' + x.count + unit + '（' + pct(x.count, total) + '）'));
+      a0 = a1;
+    }
+  }
+  svg.append(sv('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', 'font-size': 26, 'font-weight': 700, fill: VIZ.ink }, String(total)));
+  svg.append(sv('text', { x: cx, y: cy + 18, 'text-anchor': 'middle', 'font-size': 12, fill: VIZ.ink2 }, o.centerLabel || ('合計（' + unit + '）')));
+  const keys = el('ul', { class: 'donut-keys' }, rows.map((x) => el('li', null,
+    el('span', { class: 'viz-sw', style: 'background:' + colorOf(x.key) }),
+    el('span', { class: 'dk-label' }, (o.icon && o.icon(x.key) ? o.icon(x.key) + ' ' : '') + x.key),
+    el('span', { class: 'dk-num' }, x.count + unit),
+    el('span', { class: 'dk-pct muted' }, pct(x.count, total)))));
+  return el('div', { class: 'donut' }, svg, keys);
+}
+
+// 縦の積み上げ棒：月ごとの変化と、その内訳を見るとき
+function stackedColumns(cats, series, valueOf, colorOf, opts) {
+  const o = opts || {};
+  return chartBox((W) => {
+    const left = 34, right = 8, top = 12, bottom = 34;
+    const slot = Math.max(18, (W - left - right) / Math.max(1, cats.length));
+    const width = Math.max(W, left + right + slot * cats.length);
+    const H = 220;
+    const totals = cats.map((c) => series.reduce((n, s) => n + valueOf(c, s), 0));
+    const max = niceMax(Math.max(1, ...totals));
+    const y = (v) => top + (H - top - bottom) * (1 - v / max);
+    const svg = sv('svg', { width, height: H, viewBox: '0 0 ' + width + ' ' + H, role: 'img', 'aria-label': o.label || '' });
+    for (const t of ticks(max)) {
+      svg.append(sv('line', { x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: t ? VIZ.grid : VIZ.axis, 'stroke-width': 1 }));
+      svg.append(sv('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end', 'font-size': 11, fill: VIZ.ink2 }, String(t)));
+    }
+    const bw = Math.min(28, slot * 0.62);
+    cats.forEach((c, i) => {
+      const x = left + slot * i + (slot - bw) / 2;
+      let acc = 0;
+      const segs = series.filter((s) => valueOf(c, s) > 0);
+      segs.forEach((s, j) => {
+        const v = valueOf(c, s);
+        const y0 = y(acc), y1 = y(acc + v);
+        acc += v;
+        const h = Math.max(1, y0 - y1 - (j < segs.length - 1 ? 2 : 0));
+        const last = j === segs.length - 1;
+        const d = last ? roundTop(x, y1, bw, h, Math.min(4, bw / 2, h)) : rectPath(x, y0 - h, bw, h);
+        svg.append(tipOn(sv('path', { d, fill: colorOf(s) }), (o.catLabel ? o.catLabel(c) : c) + '　' + s + '：' + v + (o.unit || '件')));
+      });
+      if (totals[i] && (cats.length <= 14 || totals[i] === Math.max(...totals))) {
+        svg.append(sv('text', { x: x + bw / 2, y: y(totals[i]) - 4, 'text-anchor': 'middle', 'font-size': 11, fill: VIZ.ink }, String(totals[i])));
+      }
+      const every = Math.ceil(cats.length / Math.max(1, Math.floor(width / 44)));
+      if (i % every === 0) svg.append(sv('text', { x: x + bw / 2, y: H - bottom + 16, 'text-anchor': 'middle', 'font-size': 11, fill: VIZ.ink2 }, o.tick ? o.tick(c, i, cats) : c));
+    });
+    return el('div', { class: 'viz-scroll' }, svg);
+  });
+}
+
+// 横の積み上げ棒：事業所ごとに比べるとき
+function stackedBarsH(cats, series, valueOf, colorOf, opts) {
+  const o = opts || {};
+  return chartBox((W) => {
+    const labelW = Math.min(150, Math.max(90, W * 0.32)), right = 40, rowH = 30, top = 4;
+    const H = top + rowH * cats.length + 4;
+    const totals = cats.map((c) => series.reduce((n, s) => n + valueOf(c, s), 0));
+    const max = Math.max(1, ...totals);
+    const plotW = W - labelW - right;
+    const svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': o.label || '' });
+    svg.append(sv('line', { x1: labelW, x2: labelW, y1: top, y2: H - 4, stroke: VIZ.axis }));
+    cats.forEach((c, i) => {
+      const yy = top + rowH * i + 6, bh = rowH - 12;
+      svg.append(sv('text', { x: labelW - 8, y: yy + bh / 2 + 4, 'text-anchor': 'end', 'font-size': 12, fill: VIZ.ink }, clip(c, Math.floor(labelW / 12.5))));
+      let acc = 0;
+      const segs = series.filter((s) => valueOf(c, s) > 0);
+      segs.forEach((s, j) => {
+        const v = valueOf(c, s);
+        const x0 = labelW + plotW * acc / max;
+        const w = Math.max(1, plotW * v / max - (j < segs.length - 1 ? 2 : 0));
+        acc += v;
+        const last = j === segs.length - 1;
+        svg.append(tipOn(sv('path', { d: last ? roundRight(x0, yy, w, bh, Math.min(4, w, bh / 2)) : rectPath(x0, yy, w, bh), fill: colorOf(s) }), c + '　' + s + '：' + v + (o.unit || '件')));
+      });
+      svg.append(sv('text', { x: labelW + plotW * totals[i] / max + 6, y: yy + bh / 2 + 4, 'font-size': 12, fill: VIZ.ink }, String(totals[i])));
+    });
+    return svg;
+  });
+}
+
+// バブル図（4つの情報を1枚に）：横＝月、縦＝事業所、円の大きさ＝面談件数、色の濃さ＝要フォローの割合
+function bubbleMatrix(offices, months, cell) {
+  return chartBox((W) => {
+    const labelW = Math.min(140, Math.max(84, W * 0.28)), top = 8, bottom = 30, right = 14, rowH = 40;
+    const slot = Math.max(30, (W - labelW - right) / Math.max(1, months.length));
+    const width = Math.max(W, labelW + right + slot * months.length);
+    const H = top + rowH * offices.length + bottom;
+    let maxC = 1;
+    for (const of of offices) for (const m of months) { const c = cell(of, m); if (c) maxC = Math.max(maxC, c.count); }
+    const rMax = Math.min(slot, rowH) / 2 - 2;
+    const svg = sv('svg', { width, height: H, viewBox: '0 0 ' + width + ' ' + H, role: 'img', 'aria-label': '事業所と月ごとの面談件数と要フォローの割合' });
+    offices.forEach((of, i) => {
+      const cy = top + rowH * i + rowH / 2;
+      svg.append(sv('line', { x1: labelW, x2: width - right, y1: cy, y2: cy, stroke: VIZ.grid }));
+      svg.append(sv('text', { x: labelW - 8, y: cy + 4, 'text-anchor': 'end', 'font-size': 12, fill: VIZ.ink }, clip(of, Math.floor(labelW / 12.5))));
+    });
+    const every = Math.ceil(months.length / Math.max(1, Math.floor(width / 44)));
+    months.forEach((m, j) => {
+      const cx = labelW + slot * j + slot / 2;
+      if (j % every === 0) svg.append(sv('text', { x: cx, y: H - 10, 'text-anchor': 'middle', 'font-size': 11, fill: VIZ.ink2 }, shortMonth(m, j, months)));
+      offices.forEach((of, i) => {
+        const c = cell(of, m);
+        if (!c || !c.count) return;
+        const cy = top + rowH * i + rowH / 2;
+        const r = Math.max(4, rMax * Math.sqrt(c.count / maxC));
+        const ratio = c.concern / c.count;
+        const col = VIZ.seq[Math.min(VIZ.seq.length - 1, 2 + Math.round(ratio * 4))];
+        svg.append(tipOn(sv('circle', { cx, cy, r, fill: ratio ? col : '#ffffff', stroke: ratio ? '#fff' : VIZ.seq[3], 'stroke-width': 2 }),
+          of + '　' + monthLabel(m) + '：面談' + c.count + '件、要フォロー' + c.concern + '件（' + pct(c.concern, c.count) + '）'));
+      });
+    });
+    return el('div', { class: 'viz-scroll' }, svg);
+  });
+}
+
+// 散布図（4つの情報を1枚に）：横＝面談日、縦＝面談時間、点の大きさ＝人数、色＝全体の感触
+function scatterPlot(points) {
+  return chartBox((W) => {
+    const left = 40, right = 14, top = 12, bottom = 34, H = 260;
+    const days = points.map((p) => Date.parse(p.day + 'T00:00:00'));
+    let d0 = Math.min(...days), d1 = Math.max(...days);
+    if (d0 === d1) { d0 -= 15 * 864e5; d1 += 15 * 864e5; }
+    const maxY = niceMax(Math.max(30, ...points.map((p) => p.minutes)));
+    const x = (t) => left + (W - left - right) * (t - d0) / (d1 - d0);
+    const y = (v) => top + (H - top - bottom) * (1 - v / maxY);
+    const svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': '面談ごとの散布図' });
+    for (const t of ticks(maxY)) {
+      svg.append(sv('line', { x1: left, x2: W - right, y1: y(t), y2: y(t), stroke: t ? VIZ.grid : VIZ.axis }));
+      svg.append(sv('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end', 'font-size': 11, fill: VIZ.ink2 }, String(t)));
+    }
+    svg.append(sv('text', { x: left, y: 10, 'font-size': 11, fill: VIZ.ink2 }, '（分）'));
+    // 横軸：月の目盛り
+    const start = new Date(d0); const ms = [];
+    for (let d = new Date(start.getFullYear(), start.getMonth() + 1, 1); d.getTime() <= d1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
+    const step = Math.ceil(ms.length / Math.max(1, Math.floor((W - left) / 52)));
+    ms.forEach((d, i) => {
+      if (i % step) return;
+      const xx = x(d.getTime());
+      svg.append(sv('line', { x1: xx, x2: xx, y1: H - bottom, y2: H - bottom + 4, stroke: VIZ.axis }));
+      svg.append(sv('text', { x: xx, y: H - bottom + 17, 'text-anchor': 'middle', 'font-size': 11, fill: VIZ.ink2 }, (d.getMonth() === 0 || i === 0 ? String(d.getFullYear()).slice(2) + '/' : '') + (d.getMonth() + 1)));
+    });
+    const order = { '': 0, '良い': 1, 'ふつう': 2, '気になる': 3 };
+    points.slice().sort((a, b) => (order[a.overall] || 0) - (order[b.overall] || 0)).forEach((p) => {
+      const r = 4 + Math.sqrt(Math.max(1, p.people)) * 3;
+      const col = FEEL_COLORS[p.overall] || VIZ.empty;
+      svg.append(tipOn(sv('circle', { cx: x(Date.parse(p.day + 'T00:00:00')), cy: y(p.minutes), r, fill: col, 'fill-opacity': p.overall ? 0.85 : 1, stroke: p.overall ? '#fff' : VIZ.neutral, 'stroke-width': 2 }),
+        p.day.replace(/-/g, '/') + '　' + p.office + '　' + p.kind + '：' + (p.minutes ? p.minutes + '分' : '時間未入力') + '・' + p.people + '人・感触 ' + (p.overall || '未入力')));
+    });
+    return svg;
+  });
+}
+
+// 目盛りは「1・2・5・10…」の切りのよい整数で刻む
+function niceStep(v) {
+  const raw = Math.max(1, v / 4);
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 5, 10]) if (raw <= m * p) return Math.max(1, m * p);
+  return 10 * p;
+}
+function niceMax(v) { const st = niceStep(v); return Math.max(st, Math.ceil(v / st) * st); }
+function ticks(max) { const st = niceStep(max); const out = []; for (let t = 0; t <= max + 1e-9; t += st) out.push(t); return out; }
+function rectPath(x, y, w, h) { return 'M' + x + ' ' + y + 'h' + w + 'v' + h + 'h' + (-w) + 'Z'; }
+function roundTop(x, y, w, h, r) { return 'M' + x + ' ' + (y + h) + 'V' + (y + r) + 'Q' + x + ' ' + y + ' ' + (x + r) + ' ' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + r) + 'V' + (y + h) + 'Z'; }
+function roundRight(x, y, w, h, r) { return 'M' + x + ' ' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + r) + 'V' + (y + h - r) + 'Q' + (x + w) + ' ' + (y + h) + ' ' + (x + w - r) + ' ' + (y + h) + 'H' + x + 'Z'; }
+function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s; }
 
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
 function renderAdmin() {
