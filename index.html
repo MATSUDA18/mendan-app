@@ -41,8 +41,13 @@ p{margin:0}
 .btn:disabled{opacity:.5;cursor:default}
 label{font-size:14px;font-weight:600}
 input,select{border:1px solid #b9b6ad;border-radius:8px;padding:10px;font-size:16px;background:#fff;min-height:46px;width:100%}
-.field{display:flex;flex-direction:column;gap:6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:end}
+/* iPhone の日付・時刻欄が枠からはみ出さないように */
+input[type=date],input[type=time],input[type=datetime-local],input[type=month]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;box-sizing:border-box;color:#1f2a28;text-align:left}
+input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value,input[type=datetime-local]::-webkit-date-and-time-value,input[type=month]::-webkit-date-and-time-value{text-align:left;min-height:1.4em}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px;align-items:end}
+.grid>*,.card>*{min-width:0}
+input,select,textarea{box-sizing:border-box;max-width:100%}
 .code-input{font-size:28px;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
 .steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px}
 .secret{font-family:ui-monospace,Menlo,monospace;font-size:17px;background:#f1efe9;border-radius:8px;padding:10px 12px;word-break:break-all;user-select:all;-webkit-user-select:all}
