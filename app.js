@@ -19,9 +19,10 @@ const SCOPES = [
   ['custom', '選んだ人だけ', '下で選んだ人のみ'],
 ];
 const WRITER_ROLES = ['admin', 'kyoiku'];
+const ISSUE_STATUSES = ['継続して面談を実施', 'その他の助言・対応が必要', '解決済み'];
 const state = {
   token: null, user: null, pending: null, secret: '', lastActive: Date.now(), view: 'home', adminTab: 'users',
-  recordId: null, search: { from: '', to: '', office_id: '', kind: '', name: '', keyword: '' }, offices: null,
+  recordId: null, issueFilter: { status: '', office_id: '' }, search: { from: '', to: '', office_id: '', kind: '', name: '', keyword: '' }, offices: null,
 };
 
 // ---------- 小さな道具 ----------
@@ -197,7 +198,7 @@ function go(view, opts) {
     if (b.dataset.view === navKey) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  const renderers = { home: renderHome, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
+  const renderers = { home: renderHome, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
   (renderers[view] || renderHome)();
 }
 
@@ -261,6 +262,14 @@ async function renderHome() {
     const r = await api('home');
     const boxes = [];
     if (r.unconfirmed_count) boxes.push(el('div', { class: 'card' }, el('h2', null, 'まだ確認していない面談記録（' + r.unconfirmed_count + '件）'), ...r.unconfirmed.map(recCard)));
+    if (r.issue_counts) {
+      const c = r.issue_counts;
+      boxes.push(el('div', { class: 'card' },
+        el('h2', null, '課題の状況'),
+        el('div', { class: 'chips' }, ISSUE_STATUSES.map((s, i) =>
+          el('button', { type: 'button', onclick: () => { state.issueFilter = { status: s, office_id: '' }; go('issues'); } },
+            s + '：' + (c[s] || 0) + '件')))));
+    }
     if (r.unread_comment_count) boxes.push(el('div', { class: 'card' }, el('h2', null, '未読のコメントがある記録（' + r.unread_comment_count + '件）'), ...r.unread_comments.map(recCard)));
     todo.replaceChildren(...boxes);
     recent.replaceChildren(...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
@@ -355,8 +364,99 @@ async function renderRecordDetail() {
       el('div', { class: 'actions' },
         r.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('recordForm', { id: r.id }) }, '編集する') : null,
         del)),
+    r.issues ? issuesCard(r) : null,
     r.reads ? readsCard(r) : null,
     r.comments ? commentsCard(r) : null);
+}
+
+// ---------- 課題 ----------
+function statusBadge(s) {
+  return el('span', { class: 'st st-' + Math.max(0, ISSUE_STATUSES.indexOf(s)) }, s);
+}
+
+function issueBox(x, opts) {
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const sel = el('select', { 'aria-label': '対応ステータス' }, ISSUE_STATUSES.map((s) => el('option', { value: s, selected: s === x.status }, s)));
+  sel.addEventListener('change', async () => {
+    sel.disabled = true;
+    try { await api('updateIssue', { id: x.id, status: sel.value }); opts.reload(); }
+    catch (e) { msg.textContent = e.message; msg.classList.add('err'); sel.value = x.status; sel.disabled = false; }
+  });
+  let editBtn = null, delBtn = null;
+  if (x.can_edit) {
+    editBtn = el('button', { type: 'button', class: 'btn small' }, '文面を直す');
+    editBtn.addEventListener('click', async () => {
+      const t = window.prompt('課題の内容', x.text);
+      if (t == null || t.trim() === x.text) return;
+      try { await api('updateIssue', { id: x.id, text: t }); opts.reload(); }
+      catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+    });
+    delBtn = el('button', { type: 'button', class: 'btn small danger' }, '削除');
+    delBtn.addEventListener('click', async () => {
+      if (!window.confirm('この課題を削除しますか？')) return;
+      try { await api('deleteIssue', { id: x.id }); opts.reload(); }
+      catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+    });
+  }
+  return el('div', { class: 'issue' },
+    el('div', { class: 'top', style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' }, statusBadge(x.status)),
+    el('div', { class: 'text' }, x.text),
+    opts.showRecord ? el('button', { type: 'button', class: 'btn small', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: x.record_id }) },
+      x.subject_name + '（' + x.office_name + '・' + x.held_at + '）の記録を開く') : null,
+    el('div', { class: 'muted' }, '最終更新：' + x.updated_by_name + '　' + x.updated_at + '（登録：' + x.created_by_name + '）'),
+    el('div', { class: 'actions', style: 'align-items:center' }, sel, editBtn, delBtn),
+    msg);
+}
+
+function issuesCard(r) {
+  const list = el('div', { class: 'list' }, r.issues.length ? r.issues.map((x) => issueBox(x, { reload: renderRecordDetail }))
+    : [el('p', { class: 'muted' }, 'この面談から出た課題はまだありません。')]);
+  let addBox = null;
+  if (r.can_add_issue) {
+    const input = el('textarea', { id: 'newIssue', maxlength: '500', style: 'min-height:80px' });
+    const st = el('select', { id: 'newIssueStatus' }, ISSUE_STATUSES.map((s) => el('option', { value: s }, s)));
+    const btn = el('button', { type: 'button', class: 'btn primary' }, '課題を追加');
+    const msg = el('p', { class: 'msg', role: 'status' });
+    btn.addEventListener('click', async () => {
+      const text = input.value.trim();
+      if (!text) { msg.textContent = '課題の内容を入力してください。'; msg.classList.add('err'); return; }
+      btn.disabled = true;
+      try { await api('addIssue', { record_id: r.id, text, status: st.value }); renderRecordDetail(); }
+      catch (e) { msg.textContent = e.message; msg.classList.add('err'); btn.disabled = false; }
+    });
+    addBox = el('div', { class: 'card', style: 'padding:14px' },
+      field('新しい課題', input), field('対応ステータス', st), el('div', { class: 'actions' }, btn), msg);
+  }
+  return el('div', { class: 'card' },
+    el('h2', null, 'この面談から出た課題（' + r.issues.length + '件）'), list, addBox,
+    el('p', { class: 'muted' }, '課題は、この記録を見られる方だけに表示されます。対応ステータスは見られる方なら誰でも変更でき、変更した人と日時が残ります。'));
+}
+
+async function renderIssues() {
+  const view = $('view');
+  const f = state.issueFilter;
+  const list = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
+  let offices = [];
+  try { offices = await loadOffices(); } catch (e) { /* 下で表示 */ }
+  const officeSel = select('iOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
+  officeSel.addEventListener('change', () => { state.issueFilter.office_id = officeSel.value; renderIssues(); });
+  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'ステータスで絞り込み' });
+  view.replaceChildren(
+    el('h1', null, '課題一覧'),
+    el('p', { class: 'muted' }, '面談記録から切り出した課題です。元の面談記録を見られる方だけに表示されます。'),
+    el('div', { class: 'card' }, field('事業所', officeSel), chips),
+    list);
+  try {
+    const r = await api('listIssues', { status: f.status, office_id: f.office_id });
+    const total = ISSUE_STATUSES.reduce((n, s) => n + (r.counts[s] || 0), 0);
+    const opts = [['', 'すべて', total]].concat(ISSUE_STATUSES.map((s) => [s, s, r.counts[s] || 0]));
+    chips.replaceChildren(...opts.map(([v, label, n]) => el('button', { type: 'button', 'aria-pressed': String(f.status === v),
+      onclick: () => { state.issueFilter.status = v; renderIssues(); } }, label + ' ' + n)));
+    list.replaceChildren(...(r.items.length ? r.items.map((x) => issueBox(x, { reload: renderIssues, showRecord: true }))
+      : [el('p', { class: 'muted' }, '該当する課題はありません。')]));
+  } catch (e) {
+    list.replaceChildren(el('p', { class: 'msg err' }, e.message));
+  }
 }
 
 // 「確認しました」と、見られる人全員の確認状況

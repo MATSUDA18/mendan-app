@@ -95,6 +95,13 @@ dl.info dd{margin:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips button{border:1px solid #b9b6ad;background:#fff;color:var(--ink);border-radius:999px;padding:10px 18px;min-height:46px;min-width:72px;font-size:16px;cursor:pointer}
 .chips button[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+.st{font-size:13px;border-radius:999px;padding:2px 10px;font-weight:700}
+.st-0{background:#e3efed;color:#1f4c47}
+.st-1{background:#fbe3d6;color:#7a2e12}
+.st-2{background:#e8e8e8;color:#444}
+.issue{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.issue .text{font-size:16px;font-weight:600;white-space:pre-wrap}
+.issue select{width:auto;min-width:220px}
 #wm{position:fixed;inset:0;pointer-events:none;z-index:20;overflow:hidden;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}
 #wm span{transform:rotate(-24deg);white-space:nowrap;font-size:15px;font-weight:700;color:rgba(31,42,40,.07);padding:56px 0;text-align:center}
 @media print{body{display:none !important}}
@@ -170,6 +177,7 @@ dl.info dd{margin:0}
     <nav aria-label="メイン">
       <button type="button" data-view="home">ホーム</button>
       <button type="button" data-view="records">面談記録</button>
+      <button type="button" data-view="issues">課題</button>
       <button type="button" data-view="admin" data-admin-only hidden>管理</button>
     </nav>
     <div class="who"><span id="whoName"></span><button type="button" id="logoutBtn">ログアウト</button></div>
