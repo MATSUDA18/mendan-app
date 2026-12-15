@@ -111,8 +111,9 @@ async function onGoogle(resp) {
   setMsg('loginMsg', '確認しています…');
   try {
     const r = await api('login', { idToken: resp.credential });
-    state.pending = r.pending;
     setMsg('loginMsg', '');
+    if (r.step === 'done') { finishLogin(r); return; }   // 見るだけの方はGmailだけで完了
+    state.pending = r.pending;
     if (r.step === 'enroll') showEnroll(r);
     else { $('codeInput').value = ''; setMsg('codeMsg', ''); show('code'); $('codeInput').focus(); }
   } catch (e) {
@@ -140,16 +141,20 @@ async function submitCode(inputId, msgId, btn) {
   setMsg(msgId, '確認しています…');
   try {
     const r = await api('verifyCode', { pending: state.pending, code });
-    state.token = r.token;
-    state.user = r.user;
-    state.pending = null;
-    try { sessionStorage.setItem('mtoken', r.token); } catch (e) { /* 保存できなくても続ける */ }
-    startApp();
+    finishLogin(r);
   } catch (e) {
     setMsg(msgId, e.message, true);
   } finally {
     btn.disabled = false;
   }
+}
+
+function finishLogin(r) {
+  state.token = r.token;
+  state.user = r.user;
+  state.pending = null;
+  try { sessionStorage.setItem('mtoken', r.token); } catch (e) { /* 保存できなくても続ける */ }
+  startApp();
 }
 
 function restartLogin(message) {
@@ -174,7 +179,7 @@ function signOut(message, isErr) {
 // ---------- アプリ本体 ----------
 function startApp() {
   $('whoName').textContent = state.user.name + '（' + state.user.roleLabel + '）';
-  for (const b of document.querySelectorAll('[data-admin-only]')) b.hidden = state.user.role !== 'admin';
+  for (const b of document.querySelectorAll('[data-admin-only]')) b.hidden = !WRITER_ROLES.includes(state.user.role);
   show('app');
   drawWatermark();
   go('home');
@@ -183,7 +188,7 @@ function startApp() {
 function canWrite() { return state.user && WRITER_ROLES.includes(state.user.role); }
 
 function go(view, opts) {
-  if (view === 'admin' && state.user.role !== 'admin') view = 'home';
+  if (view === 'admin' && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
   state.view = view;
   if (opts && 'id' in opts) state.recordId = opts.id;
@@ -363,11 +368,17 @@ async function renderRecordForm() {
   // 編集中の記録の事業所が非表示になっていても選べるようにする
   if (editing && rec.office_id && !offices.some((o) => o.id === rec.office_id)) offices = offices.concat([{ id: rec.office_id, name: rec.office_name + '（非表示）' }]);
 
-  const memberBox = el('div', { class: 'member-grid', hidden: rec.scope !== 'custom' },
-    members.filter((m) => m.email !== state.user.email).map((m) =>
+  const memberBox = el('div', { class: 'member-grid', hidden: rec.scope !== 'custom' });
+  function drawMembers() {
+    const officeId = $('fOffice') ? $('fOffice').value : rec.office_id;
+    const checked = new Set([...memberBox.querySelectorAll('input:checked')].map((x) => x.value).concat(memberBox.dataset.init ? [] : rec.scope_members));
+    memberBox.dataset.init = '1';
+    const list = members.filter((m) => m.email !== state.user.email && (m.allOffices || m.offices.includes(officeId)));
+    memberBox.replaceChildren(...(list.length ? list.map((m) =>
       el('label', { class: 'choice' },
-        el('input', { type: 'checkbox', name: 'member', value: m.email, checked: rec.scope_members.includes(m.email) }),
-        m.name + '（' + m.roleLabel + '）')));
+        el('input', { type: 'checkbox', name: 'member', value: m.email, checked: checked.has(m.email) }),
+        m.name + '（' + m.roleLabel + '）')) : [el('p', { class: 'muted' }, officeId ? 'この事業所を見られる人がいません。' : '先に事業所を選んでください。')]));
+  }
   const scopeChoices = el('div', { class: 'choices' }, SCOPES.map(([key, label, note]) => {
     const input = el('input', { type: 'radio', name: 'scope', value: key, checked: rec.scope === key, required: true });
     return el('label', { class: 'choice' + (rec.scope === key ? ' on' : '') }, input,
@@ -391,12 +402,15 @@ async function renderRecordForm() {
     el('fieldset', { style: 'border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px' },
       el('legend', { style: 'font-size:14px;font-weight:600;padding:0 0 8px' }, '共有範囲（対象者の同意に合わせて選んでください）'),
       scopeChoices, memberBox,
-      el('p', { class: 'muted' }, 'どの範囲を選んでも、担当者（あなた）と管理者は閲覧できます。')),
+      el('p', { class: 'muted' }, 'どの範囲を選んでも、担当者（あなた）と管理者は閲覧できます。理事・統括の方は、この記録の事業所を担当している方にだけ表示されます。')),
     el('div', { class: 'actions' },
       el('button', { type: 'submit', class: 'btn primary' }, editing ? '変更を保存する' : '登録する'),
       el('button', { type: 'button', class: 'btn', onclick: () => (editing ? go('recordDetail', { id: rec.id }) : go('records')) }, 'やめる')),
     el('p', { id: 'fMsg', class: 'msg', role: 'status' }));
   form.querySelector('#fContent').value = rec.content;
+  view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), form);
+  drawMembers();
+  $('fOffice').addEventListener('change', drawMembers);
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const scope = (form.querySelector('input[name=scope]:checked') || {}).value || '';
@@ -418,17 +432,20 @@ async function renderRecordForm() {
     }
   });
 
-  view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), form);
 }
 
-// ---------- 管理（松田さんだけ） ----------
+// ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
 function renderAdmin() {
+  state.offices = null;   // 事業所の追加・非表示をすぐ反映する
   const view = $('view');
   const body = el('div', { class: 'list' });
-  const tabs = [['users', '利用者'], ['offices', '事業所'], ['logs', 'ログイン・操作の記録']];
+  const isAdmin = state.user.role === 'admin';
+  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録']];
+  if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
   view.replaceChildren(
     el('h1', null, '管理'),
-    el('p', { class: 'muted' }, 'この画面は管理者だけに表示されます。'),
+    el('p', { class: 'muted' }, isAdmin ? 'この画面は管理者だけに表示されます（教育部には「見るだけの方の登録」だけが表示されます）。'
+      : '理事・統括など、見るだけの方のGmailと、見られる事業所を登録します。登録・変更・停止はすべて管理者に記録されます。'),
     el('div', { class: 'tabs', role: 'tablist' }, tabs.map(([key, label]) =>
       el('button', { type: 'button', role: 'tab', 'aria-selected': String(state.adminTab === key), onclick: () => { state.adminTab = key; renderAdmin(); } }, label))),
     body
@@ -443,46 +460,77 @@ function roleSelect(id, roles, value, disabled) {
     Object.entries(roles).map(([k, v]) => el('option', { value: k, selected: k === value }, v)));
 }
 
+function officeChecks(name, offices, selected) {
+  const all = selected.includes('*');
+  const allBox = el('input', { type: 'checkbox', value: '*', checked: all });
+  const boxes = offices.map((o) => el('input', { type: 'checkbox', name, value: o.id, checked: !all && selected.includes(o.id), disabled: all }));
+  allBox.addEventListener('change', () => { for (const b of boxes) { b.disabled = allBox.checked; if (allBox.checked) b.checked = false; } });
+  const wrap = el('div', { class: 'member-grid', style: 'padding-left:0' },
+    el('label', { class: 'choice' }, allBox, el('strong', null, '全事業所')),
+    offices.map((o, i) => el('label', { class: 'choice' }, boxes[i], o.name)));
+  wrap.value = () => (allBox.checked ? ['*'] : boxes.filter((b) => b.checked).map((b) => b.value));
+  return wrap;
+}
+
 async function adminUsers(box) {
-  const r = await api('adminUsers');
+  const [r, offices] = await Promise.all([api('manageUsers'), loadOffices()]);
   const roles = r.roles;
+  const isViewerRole = (role) => role === 'riji' || role === 'tokatsu';
+  const newOffices = officeChecks('nuOffice', offices, []);
+  const newOfficeField = el('div', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, '見られる事業所（複数選べます）'), newOffices);
+  const roleSel = roleSelect('nuRole', roles, 'riji');
+  roleSel.addEventListener('change', () => { newOfficeField.hidden = !isViewerRole(roleSel.value); });
   const form = el('form', { class: 'card' },
-    el('h2', null, '利用者を追加'),
+    el('h2', null, r.isAdmin ? '利用者を追加' : '見るだけの方を追加'),
     el('div', { class: 'grid' },
       field('Gmailアドレス', el('input', { id: 'nuEmail', type: 'email', required: true, autocomplete: 'off', autocapitalize: 'off' })),
       field('氏名', el('input', { id: 'nuName', required: true, autocomplete: 'off' })),
-      field('区分', roleSelect('nuRole', roles, 'riji'))
-    ),
+      field('区分', roleSel)),
+    newOfficeField,
     el('button', { class: 'btn primary', type: 'submit' }, '追加する'),
     el('p', { id: 'nuMsg', class: 'msg', role: 'status' }),
-    el('p', { class: 'muted' }, '追加した方は、そのGmailでログインすると、最初に6桁コードの登録画面が出ます。')
-  );
+    el('p', { class: 'muted' }, '理事・統括の方は、登録したGmailでGoogleログインするだけで使えます（6桁コードは不要）。教育部の方は、初回ログイン時に6桁コードの登録が必要です。'),
+    el('p', { class: 'muted' }, 'Google Cloudが「テスト中」の間は、Google Cloudの「対象 → テストユーザー」にも同じGmailの登録が必要です（管理者が行います）。'));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     setMsg('nuMsg', '追加しています…');
     try {
-      await api('adminAddUser', { email: $('nuEmail').value, name: $('nuName').value, role: $('nuRole').value });
+      await api('manageAddUser', { email: $('nuEmail').value, name: $('nuName').value, role: roleSel.value, offices: newOffices.value() });
       renderAdmin();
     } catch (e) { setMsg('nuMsg', e.message, true); }
   });
 
   const rows = r.users.map((u) => {
-    const self = u.email === state.user.email;
     const msgId = 'um_' + Math.random().toString(36).slice(2);
-    const sel = roleSelect('', roles, u.role, self);
+    const sel = roleSelect('', roles[u.role] ? roles : Object.assign({ [u.role]: u.roleLabel }, roles), u.role, !u.canEdit);
     sel.setAttribute('aria-label', u.name + 'の区分');
     sel.addEventListener('change', async () => {
-      try { await api('adminUpdateUser', { email: u.email, role: sel.value }); renderAdmin(); }
+      try { await api('manageUpdateUser', { email: u.email, role: sel.value }); renderAdmin(); }
       catch (e) { setMsg(msgId, e.message, true); sel.value = u.role; }
     });
-    const toggle = el('button', { type: 'button', class: 'btn small' + (u.active ? ' danger' : ''), disabled: self }, u.active ? '利用停止' : '利用再開');
+    const toggle = el('button', { type: 'button', class: 'btn small' + (u.active ? ' danger' : ''), disabled: !u.canEdit }, u.active ? '利用停止' : '利用再開');
     toggle.addEventListener('click', async () => {
-      if (u.active && !window.confirm(u.name + 'さんの利用を停止しますか？すぐにログインできなくなります。')) return;
-      try { await api('adminUpdateUser', { email: u.email, active: !u.active }); renderAdmin(); }
+      if (u.active && !window.confirm(u.name + 'さんの利用を停止しますか？すぐに見られなくなります。')) return;
+      try { await api('manageUpdateUser', { email: u.email, active: !u.active }); renderAdmin(); }
       catch (e) { setMsg(msgId, e.message, true); }
     });
-    const reset = el('button', { type: 'button', class: 'btn small', disabled: !u.hasCode }, '6桁コードを再設定');
-    reset.addEventListener('click', async () => {
+    // 見られる事業所の変更（見るだけの方のみ）
+    const editor = el('div', { class: 'card', hidden: true, style: 'flex-basis:100%;padding:14px' });
+    const editBtn = isViewerRole(u.role) && u.canEdit ? el('button', { type: 'button', class: 'btn small' }, '見られる事業所を変更') : null;
+    if (editBtn) editBtn.addEventListener('click', () => {
+      if (!editor.hidden) { editor.hidden = true; return; }
+      const checks = officeChecks('eo_' + msgId, offices, u.offices);
+      const save = el('button', { type: 'button', class: 'btn primary small' }, '保存する');
+      save.addEventListener('click', async () => {
+        try { await api('manageUpdateUser', { email: u.email, offices: checks.value() }); renderAdmin(); }
+        catch (e) { setMsg(msgId, e.message, true); }
+      });
+      editor.replaceChildren(el('strong', null, u.name + 'さんが見られる事業所'), checks, el('div', { class: 'actions' }, save,
+        el('button', { type: 'button', class: 'btn small', onclick: () => { editor.hidden = true; } }, 'やめる')));
+      editor.hidden = false;
+    });
+    const reset = r.isAdmin && u.isWriter && u.canEdit ? el('button', { type: 'button', class: 'btn small', disabled: !u.hasCode }, '6桁コードを再設定') : null;
+    if (reset) reset.addEventListener('click', async () => {
       if (!window.confirm(u.name + 'さんの6桁コードを再設定しますか？次のログイン時に登録し直しになります。')) return;
       try { await api('adminResetCode', { email: u.email }); renderAdmin(); }
       catch (e) { setMsg(msgId, e.message, true); }
@@ -491,13 +539,14 @@ async function adminUsers(box) {
       el('div', { class: 'main' },
         el('div', { class: 'name' }, u.name, ' ',
           el('span', { class: 'badge' + (u.active ? '' : ' off') }, u.active ? '利用中' : '停止中'), ' ',
-          u.hasCode ? null : el('span', { class: 'badge warn' }, '6桁コード未登録')),
-        el('div', { class: 'sub' }, u.email)),
-      sel, toggle, reset,
+          u.isWriter && !u.hasCode ? el('span', { class: 'badge warn' }, '6桁コード未登録') : null),
+        el('div', { class: 'sub' }, u.email),
+        el('div', { class: 'sub' }, '見られる事業所：' + u.officeNames.join('、'))),
+      sel, editBtn, toggle, reset, editor,
       el('p', { id: msgId, class: 'msg', role: 'status', style: 'flex-basis:100%' }));
   });
 
-  box.replaceChildren(form, el('h2', null, '登録されている利用者（' + r.users.length + '名）'), ...rows);
+  box.replaceChildren(form, el('h2', null, '登録されている' + (r.isAdmin ? '利用者' : '見るだけの方') + '（' + r.users.length + '名）'), ...rows);
 }
 
 async function adminOffices(box) {
