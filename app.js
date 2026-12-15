@@ -1427,7 +1427,6 @@ async function renderSchedule() {
   const move = (k) => { const d = new Date(cur.y, cur.m + k, 1); state.calMonth = { y: d.getFullYear(), m: d.getMonth() }; state.calDay = null; renderSchedule(); };
   fill(view,
     el('h1', null, '面談の予定'),
-    pasteCard,
     el('div', { class: 'card' },
       el('div', { class: 'head-row' },
         el('button', { type: 'button', class: 'btn small', onclick: () => move(-1) }, '‹ 前の月'),
@@ -1436,7 +1435,8 @@ async function renderSchedule() {
       el('div', { class: 'cal-legend muted' }, el('span', { class: 'cal-item' }, '予定'), el('span', { class: 'cal-item done' }, '済み'), el('span', { class: 'cal-item next' }, '次回面談予定日（記録から）')),
       grid,
       el('p', { class: 'muted' }, '日付を押すと、その日の予定が下に表示されます。')),
-    el('div', { class: 'card' }, dayList));
+    el('div', { class: 'card' }, dayList),
+    pasteCard);
   showDay(state.calDay && state.calDay.slice(0, 7) === from.slice(0, 7) ? state.calDay : (todayStr.slice(0, 7) === from.slice(0, 7) ? todayStr : from));
 }
 
@@ -2259,6 +2259,57 @@ function chart3d(data) {
 
 function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s; }
 
+
+// ---------- ホーム画面（デスクトップ）にアイコンを追加する案内 ----------
+// 追加した端末では閉じたままにして、「もう一度見る」を押したときだけ開く（端末ごとに覚える）
+const HOME_ICON_KEY = 'mendanHomeIconDone';
+function homeIconDone() { try { return localStorage.getItem(HOME_ICON_KEY) === '1'; } catch (e) { return false; } }
+function setHomeIconDone(v) { try { if (v) localStorage.setItem(HOME_ICON_KEY, '1'); else localStorage.removeItem(HOME_ICON_KEY); } catch (e) { /* 覚えられなくても続ける */ } }
+function deviceKind() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPod/.test(ua)) return 'iphone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ipad';
+  if (/Android/.test(ua)) return 'android';
+  if (/Edg\//.test(ua)) return 'edge';
+  if (/Chrome\//.test(ua)) return 'chrome';
+  if (/Macintosh/.test(ua) && /Safari\//.test(ua)) return 'macsafari';
+  return 'other';
+}
+const HOME_ICON_STEPS = {
+  iphone: ['iPhone（Safari）', ['このアプリを Safari で開きます。', '画面の下の「共有」ボタン（四角から上向きの矢印）を押します。', '下にずらして「ホーム画面に追加」を押します。', '名前が「面談共有」になっていることを確かめて、右上の「追加」を押します。']],
+  ipad: ['iPad（Safari）', ['このアプリを Safari で開きます。', '画面の右上の「共有」ボタン（四角から上向きの矢印）を押します。', '「ホーム画面に追加」を押します。', '右上の「追加」を押します。']],
+  android: ['Android（Chrome）', ['このアプリを Chrome で開きます。', '右上の「︙」（縦に3つの点）を押します。', '「ホーム画面に追加」を押し、「ショートカットを作成」または「追加」を選びます。', 'もう一度「追加」を押すと、ホーム画面にアイコンが出ます。']],
+  chrome: ['パソコン（Chrome）', ['このアプリを Chrome で開きます。', '右上の「︙」（縦に3つの点）→「保存して共有」→「ショートカットを作成…」を押します。', '「ウィンドウとして開く」のチェックは入れずに「作成」を押します。', 'デスクトップ（Mac は Dock やアプリケーション）にアイコンができます。']],
+  edge: ['パソコン（Edge）', ['このアプリを Edge で開きます。', '右上の「…」→「その他のツール」→「ショートカットを作成」（または「アプリ」→「このサイトをアプリとしてインストール」）を押します。', '名前を確かめて「作成」（「インストール」）を押します。', 'デスクトップにアイコンができます。']],
+  macsafari: ['Mac（Safari）', ['このアプリを Safari で開きます。', 'メニューの「ファイル」→「Dock に追加…」を押します。', '「追加」を押すと、Dock にアイコンができます。']],
+};
+function homeIconCard() {
+  const done = homeIconDone();
+  if (done && !state.homeIconOpen) {
+    return el('div', { class: 'card home-icon slim' },
+      el('div', { class: 'head-row' },
+        el('span', null, el('img', { src: 'icon-192-v2.png', alt: '', width: 28, height: 28, class: 'hi-mini' }), ' この端末はホーム画面にアイコンを追加済みです'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => { state.homeIconOpen = true; renderAdmin(); } }, '追加の方法をもう一度見る')));
+  }
+  const kind = deviceKind();
+  const steps = (list) => el('ol', { class: 'steps' }, list.map((t) => el('li', null, t)));
+  const mine = HOME_ICON_STEPS[kind];
+  const others = Object.entries(HOME_ICON_STEPS).filter(([k]) => k !== kind);
+  return el('div', { class: 'card home-icon' },
+    el('div', { class: 'hi-head' },
+      el('img', { src: 'icon-192-v2.png', alt: '面談共有のアイコン', width: 72, height: 72, class: 'hi-icon' }),
+      el('div', null,
+        el('h2', null, 'ホーム画面（デスクトップ）にアイコンを追加'),
+        el('p', { class: 'muted' }, 'アイコンを押すだけで、このアプリをすぐ開けるようになります。開くと、いつもどおりログインの画面になります。'))),
+    mine ? el('div', null, el('h3', null, 'この端末（' + mine[0] + '）の場合'), steps(mine[1])) : el('p', null, 'お使いの端末に合わせて、下の方法から選んでください。'),
+    el('details', null, el('summary', { style: 'cursor:pointer' }, mine ? 'ほかの端末の場合' : '端末ごとの方法'),
+      others.map(([, [name, list]]) => el('div', { style: 'margin-top:10px' }, el('strong', null, name), steps(list)))),
+    el('p', { class: 'muted' }, 'アプリのアドレス：' + location.origin + location.pathname),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'btn primary', onclick: () => { setHomeIconDone(true); state.homeIconOpen = false; renderAdmin(); } }, done ? '閉じる' : 'アイコンを追加しました'),
+      done ? el('button', { type: 'button', class: 'btn', onclick: () => { setHomeIconDone(false); state.homeIconOpen = false; renderAdmin(); } }, '「追加済み」を取り消す') : null));
+}
+
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
 function renderAdmin() {
   state.offices = null;   // 事業所の追加・非表示をすぐ反映する
@@ -2269,6 +2320,7 @@ function renderAdmin() {
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
   fill(view,
     el('h1', null, '管理'),
+    homeIconCard(),
     el('p', { class: 'muted' }, isAdmin ? 'この画面は管理者だけに表示されます（教育部には「見るだけの方の登録」だけが表示されます）。'
       : '理事・統括など、見るだけの方のGmailと、見られる事業所を登録します。登録・変更・停止はすべて管理者に記録されます。'),
     el('div', { class: 'tabs', role: 'tablist' }, tabs.map(([key, label]) =>
@@ -2501,6 +2553,14 @@ async function adminLogs(box) {
 
 // ---------- 起動 ----------
 document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (q.get('from') === 'home' || standalone) {
+      setHomeIconDone(true);
+      if (q.get('from') === 'home') history.replaceState(null, '', location.pathname);
+    }
+  } catch (e) { /* 判定できなくても続ける */ }
   $('enrollForm').addEventListener('submit', (ev) => { ev.preventDefault(); submitCode('enrollCode', 'enrollMsg', ev.submitter || ev.target.querySelector('[type=submit]')); });
   $('codeForm').addEventListener('submit', (ev) => { ev.preventDefault(); submitCode('codeInput', 'codeMsg', ev.submitter || ev.target.querySelector('[type=submit]')); });
   for (const b of document.querySelectorAll('[data-restart]')) b.addEventListener('click', () => restartLogin(''));
