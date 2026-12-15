@@ -233,6 +233,16 @@ section[data-screen="login"] > .wrap > .muted{color:#1f2a28;background:rgba(255,
 .dk-label{line-height:1.35}
 .dk-num,.dk-pct{text-align:right;font-variant-numeric:tabular-nums}
 @media print{.viz-tip{display:none}.viz-table{display:none}}
+.period{display:flex;flex-direction:column;gap:12px}
+.period-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.period-lab{font-weight:700;font-size:14px}
+.period-ym{display:inline-flex;gap:6px}
+.period-ym select{width:auto;min-width:5.6em}
+.period-sep{font-weight:700}
+.period-now{margin:4px 0 -6px;font-size:17px;color:#1d4a3f;background:rgba(255,255,255,.85);align-self:flex-start;padding:4px 12px;border-radius:999px}
+.c3d{display:flex;flex-direction:column;gap:10px}
+.c3d-canvas{display:block;touch-action:none;cursor:grab;background:linear-gradient(180deg,#fbfcfa,#f1f5ef);border:1px solid #e3e8e2;border-radius:12px}
+.c3d-canvas:active{cursor:grabbing}
 .bar-row{display:grid;grid-template-columns:minmax(7em,14em) 1fr 10.5em;gap:10px;align-items:center;font-size:14px}
 .bar-num{text-align:right}
 .bar-track{background:#eef3f2;border-radius:6px;height:14px;overflow:hidden}

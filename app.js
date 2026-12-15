@@ -517,10 +517,13 @@ async function renderIssues() {
   fill(view,
     el('h1', null, '課題一覧'),
     el('p', { class: 'muted' }, '面談記録から切り出した課題です。元の面談記録を見られる方だけに表示されます。'),
-    el('div', { class: 'card' }, field('事業所', officeSel), chips),
+    el('div', { class: 'card' },
+      periodPicker({ from: f.from || '', to: f.to || '' }, (a, b) => { state.issueFilter.from = a; state.issueFilter.to = b; renderIssues(); }),
+      field('事業所', officeSel), chips),
+    el('h2', { class: 'period-now' }, periodText(f.from || '', f.to || '') + (f.from || f.to ? '（課題が出た面談の実施日）' : '')),
     list);
   try {
-    const r = await api('listIssues', { status: f.status, office_id: f.office_id });
+    const r = await api('listIssues', { status: f.status, office_id: f.office_id, from: f.from || '', to: f.to || '' });
     const total = ISSUE_STATUSES.reduce((n, s) => n + (r.counts[s] || 0), 0);
     const opts = [['', 'すべて', total]].concat(ISSUE_STATUSES.map((s) => [s, s, r.counts[s] || 0]));
     fill(chips, ...opts.map(([v, label, n]) => el('button', { type: 'button', 'aria-pressed': String(f.status === v),
@@ -1609,29 +1612,17 @@ async function renderStats() {
   const f = state.statsFilter || (state.statsFilter = { from: '', to: '', office_id: '' });
   let offices = [];
   try { offices = await loadOffices(); } catch (e) { /* 下で表示 */ }
-  const p2 = (n) => String(n).padStart(2, '0');
-  const ymd = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
-  const now = new Date();
-  const fyStart = new Date(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1, 3, 1);
-  const quick = [
-    ['今月', ymd(new Date(now.getFullYear(), now.getMonth(), 1)), ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0))],
-    ['先月', ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)), ymd(new Date(now.getFullYear(), now.getMonth(), 0))],
-    ['今年度', ymd(fyStart), ymd(new Date(fyStart.getFullYear() + 1, 2, 31))],
-    ['すべて', '', ''],
-  ];
   const result = el('div', { class: 'list' }, el('p', { class: 'muted' }, '集計しています…'));
-  const from = el('input', { id: 'stFrom', type: 'date', value: f.from });
-  const to = el('input', { id: 'stTo', type: 'date', value: f.to });
   const office = select('stOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所');
-  const run = () => { state.statsFilter = { from: from.value, to: to.value, office_id: office.value }; renderStats(); };
+  office.addEventListener('change', () => { state.statsFilter.office_id = office.value; renderStats(); });
+  const offName = (offices.find((o) => o.id === f.office_id) || {}).name || '全事業所';
   fill(view,
     el('h1', null, '集計'),
-    el('p', { class: 'muted' }, 'あなたが見られる面談記録だけで数えています。'),
+    el('p', { class: 'muted' }, 'あなたが見られる面談記録だけで数えています。期間や事業所を変えると、グラフと表がすべて描き直されます。'),
     el('div', { class: 'card' },
-      el('div', { class: 'chips' }, quick.map(([label, a, b]) => el('button', { type: 'button', 'aria-pressed': String(f.from === a && f.to === b),
-        onclick: () => { from.value = a; to.value = b; run(); } }, label))),
-      el('div', { class: 'grid' }, field('期間（から）', from), field('期間（まで）', to), field('事業所', office)),
-      el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: run }, '集計する'))),
+      periodPicker(f, (a, b) => { state.statsFilter.from = a; state.statsFilter.to = b; renderStats(); }),
+      el('div', { class: 'grid' }, field('事業所', office))),
+    el('h2', { class: 'period-now' }, periodText(f.from, f.to) + '　' + offName),
     result);
   let r;
   try { r = await api('stats', f); } catch (e) { fill(result, el('p', { class: 'msg err' }, e.message)); return; }
@@ -1705,6 +1696,8 @@ async function renderStats() {
       r.points.length ? scatterPlot(r.points) : empty('今ある面談記録がありません（保存期間を過ぎた分は散布図に出ません）。'),
       r.points.length ? tableView(['面談日', '事業所', '種類', '時間', '人数', '感触'], r.points.slice().sort((a, b) => (a.day < b.day ? -1 : 1))
         .map((p) => [p.day.replace(/-/g, '/'), p.office, p.kind, p.minutes ? p.minutes + '分' : '―', p.people + '人', p.overall || '―'])) : null),
+
+    vizCard('回せる3Dグラフ', null, chart3d({ offices: officeNames, months, cells: r.office_month, points: r.points })),
 
     issueOffices.length ? vizCard('事業所ごとの課題の対応状況', '色が対応状況です。「その他の助言・対応が必要」が多い事業所から手当てできます。',
       legend(r.issue_statuses.map((st) => [ISSUE_ICONS[st] + ' ' + st, ISSUE_COLORS[st]])),
@@ -1990,6 +1983,280 @@ function ticks(max) { const st = niceStep(max); const out = []; for (let t = 0; 
 function rectPath(x, y, w, h) { return 'M' + x + ' ' + y + 'h' + w + 'v' + h + 'h' + (-w) + 'Z'; }
 function roundTop(x, y, w, h, r) { return 'M' + x + ' ' + (y + h) + 'V' + (y + r) + 'Q' + x + ' ' + y + ' ' + (x + r) + ' ' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + r) + 'V' + (y + h) + 'Z'; }
 function roundRight(x, y, w, h, r) { return 'M' + x + ' ' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + r) + 'V' + (y + h - r) + 'Q' + (x + w) + ' ' + (y + h) + ' ' + (x + w - r) + ' ' + (y + h) + 'H' + x + 'Z'; }
+// ---------- 期間の選び方（年・月で「から〜まで」） ----------
+function ymdOf(d) { const p2 = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+function monthStart(y, m) { return ymdOf(new Date(y, m - 1, 1)); }
+function monthEnd(y, m) { return ymdOf(new Date(y, m, 0)); }
+function periodText(from, to) {
+  const f = (s) => Number(s.slice(0, 4)) + '年' + Number(s.slice(5, 7)) + '月';
+  if (!from && !to) return 'すべての期間';
+  if (from && to && from.slice(0, 7) === to.slice(0, 7)) return f(from);
+  return (from ? f(from) : 'はじめ') + '〜' + (to ? f(to) : '今');
+}
+// cur：{from, to}（YYYY-MM-DD）。onApply(from, to) で絞り込み直す
+function periodPicker(cur, onApply) {
+  const now = new Date();
+  const Y = now.getFullYear(), M = now.getMonth() + 1;
+  const fyY = M >= 4 ? Y : Y - 1;
+  const back = (n) => { const d = new Date(Y, M - 1 - (n - 1), 1); return [d.getFullYear(), d.getMonth() + 1]; };
+  const quick = [
+    ['今月', monthStart(Y, M), monthEnd(Y, M)],
+    ['先月', monthStart(...back(2)), monthEnd(...back(2))],
+    ['直近3か月', monthStart(...back(3)), monthEnd(Y, M)],
+    ['直近6か月', monthStart(...back(6)), monthEnd(Y, M)],
+    ['直近1年', monthStart(...back(12)), monthEnd(Y, M)],
+    ['今年度', monthStart(fyY, 4), monthEnd(fyY + 1, 3)],
+    ['昨年度', monthStart(fyY - 1, 4), monthEnd(fyY, 3)],
+    ['すべて', '', ''],
+  ];
+  const years = []; for (let y = Y + 1; y >= 2024; y--) years.push(y);
+  const ySel = (v) => el('select', { 'aria-label': '年' }, el('option', { value: '' }, '―'), years.map((y) => el('option', { value: y, selected: String(y) === v }, y + '年')));
+  const mSel = (v) => el('select', { 'aria-label': '月' }, el('option', { value: '' }, '―'), Array.from({ length: 12 }, (_, i) => el('option', { value: i + 1, selected: String(i + 1) === v }, (i + 1) + '月')));
+  const fy = ySel(cur.from ? String(Number(cur.from.slice(0, 4))) : ''), fm = mSel(cur.from ? String(Number(cur.from.slice(5, 7))) : '');
+  const ty = ySel(cur.to ? String(Number(cur.to.slice(0, 4))) : ''), tm = mSel(cur.to ? String(Number(cur.to.slice(5, 7))) : '');
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const apply = () => {
+    const a = fy.value && fm.value ? monthStart(Number(fy.value), Number(fm.value)) : '';
+    const b = ty.value && tm.value ? monthEnd(Number(ty.value), Number(tm.value)) : '';
+    if ((fy.value && !fm.value) || (!fy.value && fm.value) || (ty.value && !tm.value) || (!ty.value && tm.value)) {
+      msg.classList.add('err'); msg.textContent = '年と月の両方を選んでください。'; return;
+    }
+    if (a && b && a > b) { msg.classList.add('err'); msg.textContent = '「から」が「まで」より後になっています。'; return; }
+    onApply(a, b);
+  };
+  return el('div', { class: 'period' },
+    el('div', { class: 'chips' }, quick.map(([label, a, b]) => el('button', { type: 'button', 'aria-pressed': String(cur.from === a && cur.to === b), onclick: () => onApply(a, b) }, label))),
+    el('div', { class: 'period-row' },
+      el('span', { class: 'period-lab' }, '期間'),
+      el('span', { class: 'period-ym' }, fy, fm), el('span', { class: 'period-sep' }, '〜'), el('span', { class: 'period-ym' }, ty, tm),
+      el('button', { type: 'button', class: 'btn primary', onclick: apply }, 'この期間で表示')),
+    msg);
+}
+
+// ---------- 回せる3Dグラフ（指・マウスで回す） ----------
+// mode 'bars'：床＝事業所×月、高さ＝面談件数、色の濃さ＝要フォローの割合
+// mode 'points'：横＝面談日、奥＝事業所、高さ＝面談時間、点の大きさ＝人数、色＝全体の感触
+function chart3d(data) {
+  const wrap = el('div', { class: 'c3d' });
+  const canvas = el('canvas', { class: 'c3d-canvas', role: 'img', 'aria-label': '回せる3Dグラフ。同じ数字は上のグラフの「表で見る」でも確認できます。' });
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const st = { mode: 'bars', yaw: -0.65, pitch: 0.5, zoom: 1, auto: !reduce, drag: null, moved: 0, pinch: null, hit: [], raf: 0, last: 0 };
+  const modeBtns = [['bars', '3D棒グラフ'], ['points', '3D散布図']].map(([k, label]) =>
+    el('button', { type: 'button', 'aria-pressed': String(st.mode === k), onclick: () => { st.mode = k; for (const b of modeBtns) b.setAttribute('aria-pressed', String(b.dataset.k === k)); setNote(); draw(); } }, label));
+  modeBtns[0].dataset.k = 'bars'; modeBtns[1].dataset.k = 'points';
+  const autoBtn = el('button', { type: 'button', 'aria-pressed': String(st.auto) }, '自動で回す');
+  autoBtn.addEventListener('click', () => { st.auto = !st.auto; autoBtn.setAttribute('aria-pressed', String(st.auto)); loop(); });
+  const resetBtn = el('button', { type: 'button', onclick: () => { st.yaw = -0.65; st.pitch = 0.5; st.zoom = 1; draw(); } }, '向きを戻す');
+  const note = el('p', { class: 'muted viz-note' });
+  const legendBox = el('div');
+  const setNote = () => {
+    if (st.mode === 'bars') {
+      note.textContent = '床の横が月、奥が事業所、棒の高さが面談件数です。色が濃いほど「要フォロー」の割合が高い月です。';
+      fill(legendBox, el('div', { class: 'viz-legend' },
+        el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:' + VIZ.seq[2] }), '要フォローなし・少ない'),
+        el('span', { class: 'viz-key' }, el('span', { class: 'viz-sw', style: 'background:' + VIZ.seq[6] }), '多い')));
+    } else {
+      note.textContent = '1つの点が1回の面談です。横が面談日、奥が事業所、高さが面談時間、点の大きさが人数、色が全体の感触です。';
+      fill(legendBox, legend([['○ 良い', FEEL_COLORS['良い']], ['－ ふつう', FEEL_COLORS['ふつう']], ['! 気になる', FEEL_COLORS['気になる']], ['感触の入力なし', VIZ.empty]]));
+    }
+  };
+  setNote();
+
+  const offices = data.offices, months = data.months;
+  const maxCount = Math.max(1, ...data.cells.map((c) => c.count));
+  const pts = data.points.filter((p) => offices.includes(p.office));
+  const days = pts.map((p) => Date.parse(p.day + 'T00:00:00'));
+  let d0 = days.length ? Math.min(...days) : 0, d1 = days.length ? Math.max(...days) : 1;
+  if (d0 === d1) { d0 -= 15 * 864e5; d1 += 15 * 864e5; }
+  const maxMin = niceMax(Math.max(30, ...pts.map((p) => p.minutes)));
+
+  // 3Dの座標（-1〜1の箱の中）→ 画面の座標。どの向きでも箱全体が枠に収まるよう、毎回大きさを合わせる
+  let W = 0, H = 0, dpr = 1, fit = { s: 1, cx: 0, cy: 0 };
+  const raw = (x, y, z) => {
+    const cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+    const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+    const y2 = y * cp + z1 * sp, z2 = -y * sp + z1 * cp;   // 上から見下ろす向き
+    const dist = 6, f = dist / (dist + z2);
+    return { x: x1 * f, y: -y2 * f, z: z2, f };
+  };
+  const refit = () => {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const X of [-1.2, 1.2]) for (const Y of [-1, 1.15]) for (const Z of [-1.2, 1.2]) {
+      const q = raw(X, Y, Z); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    const padX = Math.min(90, W * 0.16), padY = 26;
+    const sc = Math.min((W - padX * 2) / (x1 - x0), (H - padY * 2) / (y1 - y0)) * st.zoom;
+    fit = { s: sc, cx: W / 2 - (x0 + x1) / 2 * sc, cy: H / 2 - (y0 + y1) / 2 * sc };
+  };
+  const proj = (x, y, z) => { const q = raw(x, y, z); return { x: fit.cx + q.x * fit.s, y: fit.cy + q.y * fit.s, z: q.z, f: q.f }; };
+  const shade = (hex, k) => {
+    const n = parseInt(hex.slice(1), 16);
+    const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(v * k))));
+    return 'rgb(' + c.join(',') + ')';
+  };
+  const ox = (j, n) => (n <= 1 ? 0 : -1 + 2 * j / (n - 1)) * 0.92;
+
+  function draw() {
+    refit();
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.font = (W < 560 ? '10px' : '11px') + ' system-ui,-apple-system,"Hiragino Sans",sans-serif';
+    st.hit = [];
+    // 床の格子
+    ctx.lineWidth = 1;
+    const floor = -1;
+    const nx = st.mode === 'bars' ? months.length : 6, nz = offices.length;
+    for (let j = 0; j < nz; j++) {
+      const z = ox(j, nz);
+      const a = proj(-1, floor, z), b = proj(1, floor, z);
+      ctx.strokeStyle = VIZ.grid; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    const edge = [[-1, floor, -1], [1, floor, -1], [1, floor, 1], [-1, floor, 1], [-1, floor, -1]].map((p) => proj(...p));
+    ctx.strokeStyle = VIZ.axis; ctx.beginPath(); edge.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+    // 高さの目盛り（左奥の柱）
+    const maxV = st.mode === 'bars' ? niceMax(maxCount) : maxMin;
+    const corner = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => ({ x, z, p: proj(x, 0, z) })).sort((a, b) => b.p.z - a.p.z)[0];
+    for (const t of ticks(maxV)) {
+      const yy = floor + 2 * t / maxV;
+      const a = proj(corner.x, yy, corner.z);
+      ctx.strokeStyle = VIZ.grid; ctx.beginPath(); ctx.moveTo(a.x - 4, a.y); ctx.lineTo(a.x + 4, a.y); ctx.stroke();
+      ctx.fillStyle = VIZ.ink2; ctx.textAlign = 'right'; ctx.fillText(String(t), a.x - 6, a.y + 4);
+    }
+    const top = proj(corner.x, 1.12, corner.z);
+    ctx.textAlign = 'center'; ctx.fillStyle = VIZ.ink2; ctx.fillText(st.mode === 'bars' ? '件数' : '分', top.x, top.y);
+    ctx.beginPath(); const c0 = proj(corner.x, floor, corner.z), c1 = proj(corner.x, 1, corner.z); ctx.strokeStyle = VIZ.axis; ctx.moveTo(c0.x, c0.y); ctx.lineTo(c1.x, c1.y); ctx.stroke();
+    // 事業所の名前（手前側の端）・月の目盛り
+    const zEdgeX = proj(-1.08, floor, 0).z < proj(1.08, floor, 0).z ? -1.12 : 1.12;
+    ctx.fillStyle = VIZ.ink;
+    offices.forEach((o, j) => { const p = proj(zEdgeX, floor, ox(j, nz)); ctx.textAlign = zEdgeX < 0 ? 'right' : 'left'; ctx.fillText(clip(o, W < 560 ? 6 : 9), p.x, p.y + 4); });
+    const xEdgeZ = proj(0, floor, -1.1).z < proj(0, floor, 1.1).z ? -1.14 : 1.14;
+    ctx.fillStyle = VIZ.ink2; ctx.textAlign = 'center';
+    if (st.mode === 'bars') {
+      const every = Math.ceil(months.length / 8);
+      months.forEach((m, i) => { if (i % every) return; const p = proj(ox(i, months.length), floor, xEdgeZ); ctx.fillText(shortMonth(m, i, months), p.x, p.y + 4); });
+    } else {
+      for (let k = 0; k <= 4; k++) {
+        const t = d0 + (d1 - d0) * k / 4, d = new Date(t);
+        const p = proj(-0.92 + 1.84 * k / 4, floor, xEdgeZ);
+        ctx.fillText(String(d.getFullYear()).slice(2) + '/' + (d.getMonth() + 1), p.x, p.y + 4);
+      }
+    }
+    // 中身：遠いものから順に描く
+    const items = [];
+    if (st.mode === 'bars') {
+      const bw = Math.min(0.09, 0.8 / Math.max(months.length, offices.length));
+      for (const c of data.cells) {
+        const i = months.indexOf(c.month), j = offices.indexOf(c.office);
+        if (i < 0 || j < 0 || !c.count) continue;
+        const x = ox(i, months.length), z = ox(j, nz), h = 2 * c.count / niceMax(maxCount);
+        items.push({ kind: 'bar', x, z, h, bw, c, depth: proj(x, floor + h / 2, z).z });
+      }
+    } else {
+      for (const p of pts) {
+        const x = -0.92 + 1.84 * (Date.parse(p.day + 'T00:00:00') - d0) / (d1 - d0);
+        const z = ox(offices.indexOf(p.office), nz), y = floor + 2 * p.minutes / maxMin;
+        items.push({ kind: 'pt', x, y, z, p, depth: proj(x, y, z).z });
+      }
+    }
+    items.sort((a, b) => b.depth - a.depth);
+    for (const it of items) {
+      if (it.kind === 'bar') {
+        const ratio = it.c.concern / it.c.count;
+        const col = VIZ.seq[Math.min(VIZ.seq.length - 1, 2 + Math.round(ratio * 4))];
+        const b = it.bw, y0 = floor, y1 = floor + it.h;
+        const P = (dx, y, dz) => proj(it.x + dx, y, it.z + dz);
+        const faces = [
+          { pts: [P(-b, y0, -b), P(b, y0, -b), P(b, y1, -b), P(-b, y1, -b)], k: 0.82 },
+          { pts: [P(-b, y0, b), P(b, y0, b), P(b, y1, b), P(-b, y1, b)], k: 0.82 },
+          { pts: [P(-b, y0, -b), P(-b, y0, b), P(-b, y1, b), P(-b, y1, -b)], k: 0.68 },
+          { pts: [P(b, y0, -b), P(b, y0, b), P(b, y1, b), P(b, y1, -b)], k: 0.68 },
+          { pts: [P(-b, y1, -b), P(b, y1, -b), P(b, y1, b), P(-b, y1, b)], k: 1.08 },
+        ].map((f) => Object.assign(f, { z: f.pts.reduce((n, q) => n + q.z, 0) / 4 })).sort((a, c) => c.z - a.z);
+        for (const f of faces) {
+          ctx.beginPath(); f.pts.forEach((q, n) => (n ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath();
+          ctx.fillStyle = shade(col, f.k); ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 0.8; ctx.stroke();
+        }
+        const tp = P(0, y1, 0);
+        st.hit.push({ x: tp.x, y: tp.y, r: 14, text: it.c.office + '　' + monthLabel(it.c.month) + '：面談' + it.c.count + '件、要フォロー' + it.c.concern + '件' });
+      } else {
+        const q = proj(it.x, it.y, it.z), g = proj(it.x, floor, it.z);
+        ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(g.x, g.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+        const r = (3 + Math.sqrt(Math.max(1, it.p.people)) * 2.6) * q.f * Math.sqrt(st.zoom);
+        ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = FEEL_COLORS[it.p.overall] || VIZ.empty; ctx.fill();
+        ctx.strokeStyle = it.p.overall ? '#fff' : VIZ.neutral; ctx.lineWidth = 1.5; ctx.stroke();
+        st.hit.push({ x: q.x, y: q.y, r: Math.max(12, r + 4), text: it.p.day.replace(/-/g, '/') + '　' + it.p.office + '　' + it.p.kind + '：' + (it.p.minutes ? it.p.minutes + '分' : '時間未入力') + '・' + it.p.people + '人・感触 ' + (it.p.overall || '未入力') });
+      }
+    }
+    if (!items.length) { ctx.fillStyle = VIZ.ink2; ctx.textAlign = 'center'; ctx.font = '14px system-ui,sans-serif'; ctx.fillText('この期間のデータがありません', W / 2, H / 2); }
+  }
+  function size() {
+    const w = Math.max(260, Math.floor(wrap.clientWidth));
+    const h = Math.round(w < 560 ? Math.min(480, Math.max(360, w * 1.0)) : Math.min(480, Math.max(320, w * 0.55)));
+    if (w === W && h === H) return;
+    W = w; H = h; dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    draw();
+  }
+  function loop(t) {
+    if (!wrap.isConnected) { st.auto = false; return; }
+    if (!st.auto) { st.raf = 0; return; }
+    if (st.raf && t) { st.yaw += Math.min(50, t - st.last) * 0.00035; draw(); }
+    st.last = t || performance.now();
+    st.raf = requestAnimationFrame(loop);
+  }
+  // 指・マウスで回す（2本指・ホイールで拡大縮小）
+  const pointers = new Map();
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    st.moved = 0;
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; st.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: st.zoom }; }
+    if (st.auto) { st.auto = false; autoBtn.setAttribute('aria-pressed', 'false'); }
+    tipHide();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    st.moved += Math.abs(dx) + Math.abs(dy);
+    if (pointers.size === 2 && st.pinch) {
+      const [a, b] = [...pointers.values()];
+      st.zoom = Math.max(0.6, Math.min(2.4, st.pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, st.pinch.d)));
+    } else if (pointers.size === 1) {
+      st.yaw += dx * 0.01;
+      st.pitch = Math.max(0.05, Math.min(1.45, st.pitch + dy * 0.008));
+    }
+    draw();
+  });
+  const up = (e) => {
+    const wasTap = pointers.size === 1 && st.moved < 6;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) st.pinch = null;
+    if (wasTap && e.type === 'pointerup') {
+      const r = canvas.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      let best = null, bd = 1e9;
+      for (const h of st.hit) { const d = Math.hypot(h.x - x, h.y - y); if (d < h.r && d < bd) { bd = d; best = h; } }
+      if (best) setTimeout(() => tipShow({ clientX: r.left + best.x, clientY: r.top + best.y }, best.text), 0);
+    }
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); st.zoom = Math.max(0.6, Math.min(2.4, st.zoom * (e.deltaY < 0 ? 1.08 : 0.93))); draw(); }, { passive: false });
+  canvas.addEventListener('click', (e) => e.stopPropagation());
+
+  fill(wrap,
+    el('div', { class: 'chips' }, modeBtns, autoBtn, resetBtn),
+    note, legendBox, canvas,
+    el('p', { class: 'muted viz-note' }, 'スマホは指でなぞると回ります（2本指で拡大・縮小）。パソコンはマウスでドラッグすると回り、ホイールで拡大・縮小します。点や棒を軽く押すと数が出ます。'));
+  const box = chartBox(() => { requestAnimationFrame(() => { size(); if (st.auto && !st.raf) loop(); }); return wrap; });
+  return box;
+}
+
 function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s; }
 
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
