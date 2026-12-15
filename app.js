@@ -1480,6 +1480,7 @@ async function renderSchedule() {
   const move = (k) => { const d = new Date(cur.y, cur.m + k, 1); state.calMonth = { y: d.getFullYear(), m: d.getMonth() }; state.calDay = null; renderSchedule(); };
   fill(view,
     el('h1', null, '面談の予定'),
+    el('p', { class: 'muted' }, '面談と研修の予定は、教育部の動きを知っていただくため、ログインした全員が見られます。'),
     el('div', { class: 'card' },
       el('div', { class: 'head-row' },
         el('button', { type: 'button', class: 'btn small', onclick: () => move(-1) }, '‹ 前の月'),
@@ -1694,7 +1695,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第12段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第13段階に更新してください。'));
     return;
   }
   const t = r.total;
