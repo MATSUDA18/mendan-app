@@ -206,12 +206,18 @@ async function loadOffices() {
   return state.offices;
 }
 
+function heldText(r) {
+  return r.held_at + (r.end_time ? '〜' + r.end_time : '') + (r.duration_min ? '（' + r.duration_min + '分）' : '');
+}
+
 function recCard(r) {
   return el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: r.id }) },
     el('div', { class: 'top' },
       el('span', { class: 'title' }, r.subject_name),
-      el('span', { class: 'badge' }, r.kind)),
-    el('div', { class: 'meta' }, r.held_at + '　' + r.office_name + '　' + r.job),
+      el('span', { class: 'badge' }, r.kind),
+      r.confirmed === false ? el('span', { class: 'badge warn' }, '未確認') : null,
+      r.unread_comments ? el('span', { class: 'badge warn' }, '未読コメント ' + r.unread_comments) : null),
+    el('div', { class: 'meta' }, heldText(r) + '　' + r.office_name + '　' + r.job),
     el('div', { class: 'meta' }, '担当：' + r.created_by_name + '　共有範囲：' + r.scope_label +
       (r.next_date ? '　次回：' + r.next_date : '')));
 }
@@ -240,17 +246,23 @@ async function renderHome() {
   const view = $('view');
   const recent = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
   const upcoming = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
+  const todo = el('div', { class: 'list' });
   view.replaceChildren(
     el('div', { class: 'head-row' },
       el('h1', null, 'ホーム'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('recordForm', { id: null }) }, '面談記録を登録する') : null),
     el('div', { class: 'notice' }, '試験運用中です。同意画面ができるまでは、実際の面談記録ではなく仮のデータで試してください。'),
+    todo,
     el('div', { class: 'card' }, el('h2', null, '最近の面談記録'), recent,
       el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, 'すべての記録を見る・検索する')),
     el('div', { class: 'card' }, el('h2', null, '今後2週間の次回面談予定'), upcoming)
   );
   try {
     const r = await api('home');
+    const boxes = [];
+    if (r.unconfirmed_count) boxes.push(el('div', { class: 'card' }, el('h2', null, 'まだ確認していない面談記録（' + r.unconfirmed_count + '件）'), ...r.unconfirmed.map(recCard)));
+    if (r.unread_comment_count) boxes.push(el('div', { class: 'card' }, el('h2', null, '未読のコメントがある記録（' + r.unread_comment_count + '件）'), ...r.unread_comments.map(recCard)));
+    todo.replaceChildren(...boxes);
     recent.replaceChildren(...(r.recent.length ? r.recent.map(recCard) : [el('p', { class: 'muted' }, 'まだ記録はありません。')]));
     upcoming.replaceChildren(...(r.upcoming.length
       ? r.upcoming.map((x) => el('button', { type: 'button', class: 'rec', onclick: () => go('recordDetail', { id: x.id }) },
@@ -331,7 +343,7 @@ async function renderRecordDetail() {
       el('div', { class: 'top', style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' },
         el('h1', null, r.subject_name), el('span', { class: 'badge' }, r.kind)),
       el('dl', { class: 'info' },
-        el('div', null, el('dt', null, '実施日時'), el('dd', null, r.held_at)),
+        el('div', null, el('dt', null, '実施日時・面談時間'), el('dd', null, r.duration_min ? heldText(r) : r.held_at + '（面談時間：未入力）')),
         el('div', null, el('dt', null, '事業所'), el('dd', null, r.office_name)),
         el('div', null, el('dt', null, '職種'), el('dd', null, r.job)),
         el('div', null, el('dt', null, '担当'), el('dd', null, r.created_by_name)),
@@ -342,7 +354,70 @@ async function renderRecordDetail() {
       r.updated_at ? el('p', { class: 'muted' }, '最終更新：' + r.updated_at) : null,
       el('div', { class: 'actions' },
         r.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('recordForm', { id: r.id }) }, '編集する') : null,
-        del)));
+        del)),
+    r.reads ? readsCard(r) : null,
+    r.comments ? commentsCard(r) : null);
+}
+
+// 「確認しました」と、見られる人全員の確認状況
+function readsCard(r) {
+  const btn = el('button', { type: 'button', class: 'btn primary', disabled: r.confirmed }, r.confirmed ? '確認済みです' : '確認しました');
+  const msg = el('p', { class: 'msg', role: 'status' });
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try { await api('confirmRecord', { id: r.id }); renderRecordDetail(); }
+    catch (e) { msg.textContent = e.message; msg.classList.add('err'); btn.disabled = false; }
+  });
+  const done = r.reads.filter((x) => x.confirmed).length;
+  return el('div', { class: 'card' },
+    el('div', { class: 'head-row' }, el('h2', null, '確認状況（' + done + '/' + r.reads.length + '人）'), btn),
+    msg,
+    el('div', { class: 'list' }, r.reads.map((x) => el('div', { class: 'row' },
+      el('div', { class: 'main' }, el('span', { class: 'name' }, x.name + (x.me ? '（あなた）' : '')), ' ', el('span', { class: 'muted' }, x.role_label)),
+      el('span', { class: 'badge' + (x.confirmed ? '' : ' warn') }, x.confirmed ? '確認済み ' + x.at : '未確認')))),
+    el('p', { class: 'muted' }, 'この記録を見られる方だけが表示されます。'));
+}
+
+function commentsCard(r) {
+  const list = el('div', { class: 'list' });
+  if (!r.comments.length) list.append(el('p', { class: 'muted' }, 'まだコメントはありません。'));
+  for (const c of r.comments) {
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const ok = c.mine ? null : el('button', { type: 'button', class: 'btn small' + (c.confirmed ? '' : ' primary'), disabled: c.confirmed }, c.confirmed ? '確認済み' : '確認しました');
+    if (ok) ok.addEventListener('click', async () => {
+      ok.disabled = true;
+      try { await api('confirmComment', { comment_id: c.id }); renderRecordDetail(); }
+      catch (e) { msg.textContent = e.message; msg.classList.add('err'); ok.disabled = false; }
+    });
+    const del = c.can_delete ? el('button', { type: 'button', class: 'btn small danger' }, '削除') : null;
+    if (del) del.addEventListener('click', async () => {
+      if (!window.confirm('このコメントを削除しますか？')) return;
+      try { await api('deleteComment', { comment_id: c.id }); renderRecordDetail(); }
+      catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+    });
+    const seen = c.reads.filter((x) => x.confirmed).map((x) => x.name);
+    const notYet = c.reads.filter((x) => !x.confirmed).map((x) => x.name);
+    list.append(el('div', { class: 'card', style: 'padding:14px;gap:8px' + (c.confirmed ? '' : ';border:2px solid #d9a13b') },
+      el('div', { class: 'muted' }, el('strong', { style: 'color:var(--ink)' }, c.name), '　' + c.at),
+      el('div', { class: 'content' }, c.text),
+      el('div', { class: 'muted' }, '確認した人：' + (seen.length ? seen.join('、') : 'まだいません') + (notYet.length ? '　／　未確認：' + notYet.join('、') : '')),
+      el('div', { class: 'actions' }, ok, del),
+      msg));
+  }
+  const input = el('textarea', { id: 'cmText', maxlength: '2000', style: 'min-height:110px' });
+  const send = el('button', { type: 'button', class: 'btn primary' }, 'コメントを送る');
+  const smsg = el('p', { class: 'msg', role: 'status' });
+  send.addEventListener('click', async () => {
+    const text = input.value.trim();
+    if (!text) { smsg.textContent = 'コメントを入力してください。'; smsg.classList.add('err'); return; }
+    send.disabled = true;
+    try { await api('addComment', { id: r.id, text }); renderRecordDetail(); }
+    catch (e) { smsg.textContent = e.message; smsg.classList.add('err'); send.disabled = false; }
+  });
+  return el('div', { class: 'card' },
+    el('h2', null, 'コメント（' + r.comments.length + '件）'), list,
+    field('コメントを書く', input), el('div', { class: 'actions' }, send), smsg,
+    el('p', { class: 'muted' }, 'コメントと確認状況は、この記録を見られる方全員に表示されます。'));
 }
 
 // ---------- 面談記録：登録・編集 ----------
@@ -356,7 +431,7 @@ async function renderRecordForm() {
   const view = $('view');
   view.replaceChildren(el('p', { class: 'muted' }, '読み込み中…'));
   const editing = !!state.recordId;
-  let rec = { held_raw: nowLocal(), office_id: '', subject_name: '', job: '', kind: '', content: '', next_raw: '', scope: '', scope_members: [] };
+  let rec = { held_raw: nowLocal(), duration_min: 0, office_id: '', subject_name: '', job: '', kind: '', content: '', next_raw: '', scope: '', scope_members: [] };
   let offices, members;
   try {
     [offices, members] = await Promise.all([loadOffices(), api('members').then((x) => x.members)]);
@@ -390,9 +465,42 @@ async function renderRecordForm() {
     memberBox.hidden = v !== 'custom';
   });
 
+  // 面談時間：よく使う時間はボタン1回、それ以外は「その他」で分数を入力
+  const PRESETS = [15, 30, 45, 60, 90];
+  let duration = Number(rec.duration_min) || 0;
+  const other = el('input', { id: 'fDurOther', type: 'number', inputmode: 'numeric', min: '1', max: '600', step: '1', placeholder: '例：20', style: 'max-width:140px' });
+  const otherBox = el('div', { style: 'display:flex;align-items:center;gap:8px', hidden: true }, other, el('span', null, '分'));
+  const endText = el('p', { class: 'muted', role: 'status', style: 'margin:0' });
+  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': '面談時間' });
+  const chipBtns = PRESETS.map((m) => el('button', { type: 'button', 'data-min': String(m) }, m + '分')).concat([el('button', { type: 'button', 'data-min': 'other' }, 'その他')]);
+  chips.append(...chipBtns);
+  function drawDuration(usingOther) {
+    const isPreset = PRESETS.includes(duration);
+    const showOther = usingOther || (duration > 0 && !isPreset);
+    for (const b of chipBtns) b.setAttribute('aria-pressed', String(b.dataset.min === 'other' ? showOther : !showOther && Number(b.dataset.min) === duration));
+    otherBox.hidden = !showOther;
+    const held = $('fHeld') ? $('fHeld').value : rec.held_raw;
+    const m = /T(\d{2}):(\d{2})/.exec(held || '');
+    if (duration > 0 && m) {
+      const t = Number(m[1]) * 60 + Number(m[2]) + duration;
+      const p = (x) => String(x).padStart(2, '0');
+      endText.textContent = m[1] + ':' + m[2] + '〜' + p(Math.floor(t / 60) % 24) + ':' + p(t % 60) + '（' + duration + '分）';
+    } else endText.textContent = duration > 0 ? duration + '分' : '面談時間を選んでください。';
+  }
+  for (const b of chipBtns) b.addEventListener('click', () => {
+    if (b.dataset.min === 'other') { duration = Number(other.value) || 0; drawDuration(true); other.focus(); }
+    else { duration = Number(b.dataset.min); other.value = ''; drawDuration(false); }
+  });
+  other.addEventListener('input', () => { duration = Math.round(Number(other.value)) || 0; drawDuration(true); });
+  if (duration > 0 && !PRESETS.includes(duration)) other.value = String(duration);
+  const durationField = el('div', { class: 'field' },
+    el('span', { style: 'font-size:14px;font-weight:600' }, '面談時間'), chips, otherBox, endText);
+
   const form = el('form', { class: 'card' },
     el('div', { class: 'grid' },
-      field('面談実施日時', el('input', { id: 'fHeld', type: 'datetime-local', value: rec.held_raw, required: true })),
+      field('面談実施日時', el('input', { id: 'fHeld', type: 'datetime-local', value: rec.held_raw, required: true }))),
+    durationField,
+    el('div', { class: 'grid' },
       field('事業所', select('fOffice', offices.map((o) => [o.id, o.name]), rec.office_id, '選んでください')),
       field('対象者氏名', el('input', { id: 'fName', value: rec.subject_name, maxlength: '50', required: true, autocomplete: 'off' })),
       field('職種', select('fJob', JOBS, rec.job, '選んでください')),
@@ -411,12 +519,14 @@ async function renderRecordForm() {
   view.replaceChildren(el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), form);
   drawMembers();
   $('fOffice').addEventListener('change', drawMembers);
+  drawDuration(false);
+  $('fHeld').addEventListener('input', () => drawDuration(!otherBox.hidden));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const scope = (form.querySelector('input[name=scope]:checked') || {}).value || '';
     const data = {
       id: editing ? rec.id : '',
-      held_at: $('fHeld').value, office_id: $('fOffice').value, subject_name: $('fName').value.trim(),
+      held_at: $('fHeld').value, duration_min: duration, office_id: $('fOffice').value, subject_name: $('fName').value.trim(),
       job: $('fJob').value, kind: $('fKind').value, next_date: $('fNext').value, content: $('fContent').value,
       scope, scope_members: [...form.querySelectorAll('input[name=member]:checked')].map((x) => x.value),
     };

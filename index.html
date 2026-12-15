@@ -92,6 +92,9 @@ dl.info dd{margin:0}
 .content{white-space:pre-wrap;line-height:1.9;font-size:16px}
 .scope-box{background:#eef3f2;border-radius:10px;padding:12px 16px;font-size:14px}
 .actions{display:flex;flex-wrap:wrap;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border:1px solid #b9b6ad;background:#fff;color:var(--ink);border-radius:999px;padding:10px 18px;min-height:46px;min-width:72px;font-size:16px;cursor:pointer}
+.chips button[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
 #wm{position:fixed;inset:0;pointer-events:none;z-index:20;overflow:hidden;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start}
 #wm span{transform:rotate(-24deg);white-space:nowrap;font-size:15px;font-weight:700;color:rgba(31,42,40,.07);padding:56px 0;text-align:center}
 @media print{body{display:none !important}}
