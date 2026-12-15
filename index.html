@@ -132,21 +132,21 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradi
 .btn{border-radius:12px}
 header.top{background:rgba(36,86,80,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .notice{background:rgba(251,240,217,.95)}
-@font-face{font-family:"KleeGreet";src:url("fonts/klee-greet.woff") format("woff");font-weight:600;font-display:swap}
+@font-face{font-family:"MangaGreet";src:url("fonts/yusei-greet.woff") format("woff");font-weight:400;font-display:swap}
 .hero{position:relative;overflow:hidden;margin-top:14px;padding:20px 24px 18px;display:flex;flex-direction:column;gap:12px;border-radius:20px;
   background:rgba(255,255,255,.84);border:1px solid rgba(255,255,255,.95);box-shadow:0 4px 16px rgba(30,70,50,.10);
   animation:heroIn .8s cubic-bezier(.2,.7,.2,1) both}
 .hero::before{content:"";position:absolute;width:160px;height:160px;right:-60px;top:-70px;border-radius:50%;
   background:radial-gradient(circle,rgba(255,214,120,.45),rgba(255,214,120,0) 70%);pointer-events:none}
-.hero h1{position:relative;margin:0;font-family:"KleeGreet","Hiragino Maru Gothic ProN","BIZ UDPGothic",sans-serif;
-  font-size:30px;line-height:1.45;font-weight:600;letter-spacing:.02em;color:#1b463f}
+.hero h1{position:relative;margin:0;font-family:"MangaGreet","Hiragino Maru Gothic ProN","BIZ UDPGothic",sans-serif;
+  font-size:30px;line-height:1.45;font-weight:400;letter-spacing:.03em;color:#1b463f}
 .hero .sub{position:relative;display:flex;flex-wrap:wrap;gap:8px;font-size:14px;font-weight:600;color:#3d5e56;animation:heroIn .8s .15s cubic-bezier(.2,.7,.2,1) both}
 .hero .pill{background:#f3f6f1;border:1px solid #dbe5dc;border-radius:999px;padding:3px 12px}
 .hero .pill.today{background:#fff;color:#2f6b64;border-color:#9cc2a8}
 .hero h1 .nm{display:inline-block}
 @keyframes heroIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.hero,.hero .sub{animation:none}}
-@media (max-width:560px){.hero h1{font-size:25px}}
+@media (max-width:560px){.hero h1{font-size:26px}}
 section[data-screen="login"] .wrap,section[data-screen="enroll"] .wrap,section[data-screen="code"] .wrap{padding-top:48px}
 section[data-screen="login"] h1{color:#fff;text-shadow:0 1px 10px rgba(0,0,0,.45);font-size:28px}
 section[data-screen="login"] > .wrap > .muted{color:#1f2a28;background:rgba(255,255,255,.82);border-radius:12px;padding:10px 14px}
