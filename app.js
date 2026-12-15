@@ -304,6 +304,9 @@ async function renderHome() {
     const todayCount = (r.schedules || []).filter((x) => x.date === ymd).length;
     todayPill.textContent = '今日の面談予定 ' + todayCount + '件';
     const boxes = [];
+    if (r.expired_count) boxes.push(el('div', { class: 'notice' },
+      el('strong', null, '保存期間（3年）を過ぎた面談記録が' + r.expired_count + '件あります。'), ' ',
+      el('button', { type: 'button', class: 'btn', style: 'margin-top:8px', onclick: () => { state.adminTab = 'retention'; go('admin'); } }, '確認して削除する')));
     if (r.unconfirmed_count) boxes.push(el('div', { class: 'card' }, el('h2', null, 'まだ確認していない面談記録（' + r.unconfirmed_count + '件）'), ...r.unconfirmed.map(recCard)));
     if (r.issue_counts) {
       const c = r.issue_counts;
@@ -1655,7 +1658,7 @@ function renderAdmin() {
   const view = $('view');
   const body = el('div', { class: 'list' });
   const isAdmin = state.user.role === 'admin';
-  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
+  const tabs = isAdmin ? [['users', '利用者'], ['offices', '事業所'], ['dict', '用語辞書'], ['retention', '保存期間'], ['logs', 'ログイン・操作の記録']] : [['users', '見るだけの方の登録'], ['dict', '用語辞書']];
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = 'users';
   fill(view,
     el('h1', null, '管理'),
@@ -1666,7 +1669,7 @@ function renderAdmin() {
     body
   );
   body.append(el('p', { class: 'muted' }, '読み込み中…'));
-  const loaders = { users: adminUsers, offices: adminOffices, dict: adminDict, logs: adminLogs };
+  const loaders = { users: adminUsers, offices: adminOffices, dict: adminDict, retention: adminRetention, logs: adminLogs };
   loaders[state.adminTab](body).catch((e) => fill(body, el('p', { class: 'msg err' }, e.message)));
 }
 
@@ -1818,6 +1821,60 @@ async function adminDict(box) {
       del);
   });
   fill(box, form, el('h2', null, '登録されている用語（' + r.items.length + '件）'), ...(rows.length ? rows : [el('p', { class: 'muted' }, 'まだありません。')]));
+}
+
+// 保存期間（面談を行った日から3年）を過ぎた記録：管理者が確認してから、関係するデータごと削除する
+async function adminRetention(box) {
+  const r = await api('adminExpired');
+  const cut = r.cutoff.replace(/-/g, '/');
+  const intro = el('div', { class: 'card' },
+    el('h2', null, '保存期間を過ぎた記録'),
+    el('p', null, '面談記録の保存期間は、面談を行った日から' + r.years + '年間です。面談日が ' + cut + ' 以前の記録が対象です。'),
+    el('p', { class: 'muted' }, '削除すると、記録といっしょに、確認・コメント・課題・同意書・署名・つながった予定もシートから消え、元に戻せません。ログには件数と面談日だけを残し、氏名は残しません。'));
+  const extraTotal = r.orphanConsents + r.oldSchedules;
+  if (!r.items.length && !extraTotal) {
+    fill(box, intro, el('p', { class: 'msg' }, '保存期間を過ぎた記録はありません。'));
+    return;
+  }
+  const checks = r.items.map((x) => el('input', { type: 'checkbox', value: x.id, checked: true }));
+  const rows = r.items.map((x, i) => el('label', { class: 'choice', style: 'align-items:flex-start' }, checks[i],
+    el('div', null,
+      el('div', null, el('strong', null, x.held_at), '　', x.office_name, '　', x.kind, x.deleted ? el('span', { class: 'muted' }, '（画面からは削除済み）') : null),
+      el('div', null, x.names || '（氏名なし）'),
+      el('div', { class: 'muted', style: 'font-size:13px' }, '課題 ' + x.issues + '件・コメント ' + x.comments + '件'))));
+  const all = el('input', { type: 'checkbox', checked: true });
+  all.addEventListener('change', () => { for (const c of checks) c.checked = all.checked; });
+  const orphan = el('input', { type: 'checkbox', checked: true });
+  const confirmInput = el('input', { type: 'text', placeholder: '削除', autocomplete: 'off', style: 'max-width:200px' });
+  const btn = el('button', { type: 'button', class: 'btn danger' }, '選んだものを削除する');
+  const msg = el('p', { class: 'msg', role: 'status' });
+  btn.addEventListener('click', async () => {
+    const ids = checks.filter((c) => c.checked).map((c) => c.value);
+    const withOrphans = extraTotal > 0 && orphan.checked;
+    if (!ids.length && !withOrphans) { msg.classList.add('err'); msg.textContent = '削除するものを選んでください。'; return; }
+    if (confirmInput.value.trim() !== '削除') { msg.classList.add('err'); msg.textContent = '確認のため、欄に「削除」と入力してください。'; return; }
+    if (!window.confirm('記録' + ids.length + '件' + (withOrphans ? 'と、記録につながっていない古い同意書・予定' : '') + 'を削除します。元に戻せません。よろしいですか？')) return;
+    btn.disabled = true; msg.classList.remove('err'); msg.textContent = '削除しています…';
+    try {
+      const d = (await api('adminPurgeExpired', { ids, includeOrphans: withOrphans, confirm: '削除' })).deleted;
+      fill(box, intro, el('p', { class: 'msg' }, '削除しました：記録' + d.records + '件、同意書' + d.consents + '件、課題' + d.issues + '件、コメント' + d.comments + '件、予定' + d.schedules + '件。'),
+        el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn', onclick: () => renderAdmin() }, 'もう一度確認する')));
+    } catch (e) {
+      btn.disabled = false; msg.classList.add('err'); msg.textContent = e.message;
+    }
+  });
+  fill(box, intro,
+    r.items.length ? el('div', { class: 'card' },
+      el('h2', null, '対象の記録（' + r.items.length + '件）'),
+      el('label', { class: 'choice' }, all, el('strong', null, 'すべて選ぶ')),
+      el('div', { class: 'choices' }, rows)) : null,
+    extraTotal ? el('div', { class: 'card' },
+      el('h2', null, 'そのほか'),
+      el('label', { class: 'choice' }, orphan, el('span', null, '記録につながっていない古い同意書 ' + r.orphanConsents + '件・古い予定 ' + r.oldSchedules + '件（面談をやめた場合などに残ったもの）も削除する'))) : null,
+    el('div', { class: 'card' },
+      el('h2', null, '削除の確認'),
+      el('div', { class: 'field' }, el('label', null, '確認のため「削除」と入力してください'), confirmInput),
+      el('div', { class: 'actions' }, btn), msg));
 }
 
 async function adminLogs(box) {
