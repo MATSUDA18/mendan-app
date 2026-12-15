@@ -282,9 +282,10 @@ async function renderHome() {
   const hr = now.getHours();
   const hello = hr < 10 ? 'おはようございます' : hr < 18 ? 'こんにちは' : 'おつかれさまです';
   const todayText = (now.getMonth() + 1) + '月' + now.getDate() + '日（' + '日月火水木金土'[now.getDay()] + '）';
-  const todaySub = el('div', { class: 'sub' }, todayText);
+  const todayPill = el('span', { class: 'pill today' }, '今日の面談予定 …');
+  const todaySub = el('div', { class: 'sub' }, el('span', { class: 'pill' }, todayText), todayPill);
   const hero = el('div', { class: 'hero' },
-    el('h1', null, hello + '、' + state.user.name.split(/\s/)[0] + 'さん'),
+    el('h1', null, hello + '、', el('span', { class: 'nm' }, state.user.name.split(/\s/)[0] + 'さん')),
     todaySub);
   fill(view,
     hero,
@@ -301,7 +302,7 @@ async function renderHome() {
     const r = await api('home');
     const ymd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     const todayCount = (r.schedules || []).filter((x) => x.date === ymd).length;
-    todaySub.textContent = todayText + '　今日の面談予定 ' + todayCount + '件';
+    todayPill.textContent = '今日の面談予定 ' + todayCount + '件';
     const boxes = [];
     if (r.unconfirmed_count) boxes.push(el('div', { class: 'card' }, el('h2', null, 'まだ確認していない面談記録（' + r.unconfirmed_count + '件）'), ...r.unconfirmed.map(recCard)));
     if (r.issue_counts) {
