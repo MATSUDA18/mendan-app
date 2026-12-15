@@ -7,6 +7,19 @@ const CONFIG = {
 };
 // ==========================================================
 
+// 見る用（?mode=view）：教育部の方が、結果・進み具合・予定をさっと見るための入口。入力や変更のボタンは出さない
+const VIEW_MODE = new URLSearchParams(location.search).get('mode') === 'view';
+if (VIEW_MODE) {
+  try {
+    const set = (sel, attr, v) => { const n = document.querySelector(sel); if (n) n.setAttribute(attr, v); };
+    set('link[rel="apple-touch-icon"]', 'href', 'apple-touch-icon-view.png');
+    set('link[rel="manifest"]', 'href', 'manifest-view.webmanifest');
+    set('meta[name="apple-mobile-web-app-title"]', 'content', '面談 見る用');
+    document.title = '友の会 面談共有（見る用）';
+    document.documentElement.classList.add('view-mode');
+  } catch (e) { /* 切り替えられなくても使える */ }
+}
+
 const IDLE_MS = 15 * 60 * 1000;
 const JOBS = ['管理者', 'サービス管理責任者', '看護師', '世話人', '支援員', 'ドライバー'];
 const KINDS = ['フォローアップ面談', '新入職員面談', '役職者面談'];
@@ -114,7 +127,7 @@ async function api(action, data) {
     throw new Error(json.error || 'エラーが起きました。');
   }
   state.lastActive = Date.now();
-  return json;
+  return viewOnly(json);
 }
 
 // ---------- ログイン ----------
@@ -203,13 +216,28 @@ function signOut(message, isErr) {
 // ---------- アプリ本体 ----------
 function startApp() {
   $('whoName').textContent = state.user.name + '（' + state.user.roleLabel + '）';
-  for (const b of document.querySelectorAll('[data-admin-only]')) b.hidden = !WRITER_ROLES.includes(state.user.role);
+  for (const b of document.querySelectorAll('[data-admin-only]')) b.hidden = VIEW_MODE || !WRITER_ROLES.includes(state.user.role);
   show('app');
   drawWatermark();
   go('home');
 }
 
-function canWrite() { return state.user && WRITER_ROLES.includes(state.user.role); }
+function canWriteRole() { return !!(state.user && WRITER_ROLES.includes(state.user.role)); }
+function canWrite() { return !VIEW_MODE && state.user && WRITER_ROLES.includes(state.user.role); }
+// 見る用では、サーバーが「変更できる」と答えても、変更のボタンは出さない
+function viewOnly(json) {
+  if (!VIEW_MODE || !json || typeof json !== 'object') return json;
+  const walk = (o) => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== 'object') return;
+    for (const k of Object.keys(o)) {
+      if (k === 'can_edit' || k === 'canWrite' || k === 'canEdit') o[k] = false;
+      else if (o[k] && typeof o[k] === 'object') walk(o[k]);
+    }
+  };
+  walk(json);
+  return json;
+}
 
 function go(view, opts) {
   if (state.locked && view !== 'consent' && view !== 'handback' && view !== 'passNext') return;   // 対象者が操作中は、他の画面に移れない
@@ -288,8 +316,13 @@ async function renderHome() {
   const hero = el('div', { class: 'hero' },
     el('h1', null, hello + '、', el('span', { class: 'nm' }, state.user.name.split(/\s/)[0] + 'さん')),
     todaySub);
+  const viewBar = VIEW_MODE ? el('div', { class: 'view-bar' },
+    el('span', null, el('strong', null, '見る用の画面です。'), '入力や変更のボタンは表示されません。'),
+    canWriteRole() ? el('a', { class: 'btn small', href: appBaseUrl() }, '入力する画面へ') : null) : null;
   fill(view,
+    viewBar,
     hero,
+    VIEW_MODE && canWriteRole() ? viewIconCard('home') : null,
     canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
     linkBox,
     el('div', { class: 'notice' }, '試験運用中です。同意画面ができるまでは、実際の面談記録ではなく仮のデータで試してください。'),
@@ -2324,6 +2357,10 @@ function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, Math.max(1
 const HOME_ICON_KEY = 'mendanHomeIconDone';
 function homeIconDone() { try { return localStorage.getItem(HOME_ICON_KEY) === '1'; } catch (e) { return false; } }
 function setHomeIconDone(v) { try { if (v) localStorage.setItem(HOME_ICON_KEY, '1'); else localStorage.removeItem(HOME_ICON_KEY); } catch (e) { /* 覚えられなくても続ける */ } }
+const VIEW_ICON_KEY = 'mendanViewIconDone';
+function viewIconDone() { try { return localStorage.getItem(VIEW_ICON_KEY) === '1'; } catch (e) { return false; } }
+function setViewIconDone(v) { try { if (v) localStorage.setItem(VIEW_ICON_KEY, '1'); else localStorage.removeItem(VIEW_ICON_KEY); } catch (e) { /* 覚えられなくても続ける */ } }
+function appBaseUrl() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
 function deviceKind() {
   const ua = navigator.userAgent;
   if (/iPhone|iPod/.test(ua)) return 'iphone';
@@ -2369,6 +2406,48 @@ function homeIconCard() {
       done ? el('button', { type: 'button', class: 'btn', onclick: () => { setHomeIconDone(false); state.homeIconOpen = false; renderAdmin(); } }, '「追加済み」を取り消す') : null));
 }
 
+// 「見る用」のアイコン（教育部の方向け）。管理画面と、見る用のホームで案内する
+function viewIconCard(where) {
+  const done = viewIconDone();
+  const viewUrl = appBaseUrl() + '?mode=view';
+  const rerender = () => (where === 'home' ? renderHome() : renderAdmin());
+  if (done && !state.viewIconOpen) {
+    if (where === 'home') return null;
+    return el('div', { class: 'card home-icon slim' },
+      el('div', { class: 'head-row' },
+        el('span', null, el('img', { src: 'icon-view-192.png', alt: '', width: 28, height: 28, class: 'hi-mini' }), ' この端末は「見る用」のアイコンも追加済みです'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => { state.viewIconOpen = true; rerender(); } }, '見る用の追加方法をもう一度見る')));
+  }
+  const kind = deviceKind();
+  const mine = HOME_ICON_STEPS[kind];
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const copy = el('button', { type: 'button', class: 'btn small' }, 'アドレスをコピー');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(viewUrl); msg.textContent = 'コピーしました。'; } catch (e) { msg.textContent = 'コピーできませんでした。アドレスを長押ししてコピーしてください。'; }
+  });
+  const steps = where === 'home'
+    ? (mine ? mine[1].map((t) => t.replace('「面談共有」', '「面談 見る用」')).concat(mine[1].some((t) => t.includes('「面談共有」')) ? [] : ['名前が「面談 見る用」になっていることを確かめます。'])
+      : ['ブラウザのメニューから「ホーム画面に追加」を選び、名前が「面談 見る用」になっていることを確かめて追加します。'])
+    : ['下の「見る用の画面を開く」を押します（ログインがまだなら、いつもどおりログインします）。',
+      '開いた「見る用」の画面で、上の「ホーム画面にアイコンを追加」と同じ手順で追加します。',
+      '名前が「面談 見る用」、アイコンに「見る用」の帯があれば完了です。ホーム画面にアイコンが2つ並びます。'];
+  return el('div', { class: 'card home-icon view' },
+    el('div', { class: 'hi-head' },
+      el('img', { src: 'icon-view-192.png', alt: '見る用のアイコン', width: 72, height: 72, class: 'hi-icon' }),
+      el('div', null,
+        el('h2', null, where === 'home' ? 'この画面をホーム画面に追加すると、「見る用」のアイコンができます' : '「見る用」のアイコン（教育部の方向け）'),
+        el('p', { class: 'muted' }, '結果・進み具合・予定をさっと見るための入口です。入力や変更のボタンが出ないので、見るだけのときに便利です。ログインは今までと同じです（教育部の方は6桁コードも必要です）。'))),
+    mine && where === 'home' ? el('h3', null, 'この端末（' + mine[0] + '）の場合') : null,
+    el('ol', { class: 'steps' }, steps.map((t) => el('li', null, t))),
+    el('p', { class: 'muted', style: 'word-break:break-all' }, '見る用のアドレス：' + viewUrl),
+    el('div', { class: 'actions' },
+      where === 'home' ? null : el('a', { class: 'btn primary', href: viewUrl }, '見る用の画面を開く'),
+      copy,
+      el('button', { type: 'button', class: 'btn' + (where === 'home' ? ' primary' : ''), onclick: () => { setViewIconDone(true); state.viewIconOpen = false; rerender(); } }, done ? '閉じる' : '見る用のアイコンを追加しました'),
+      done ? el('button', { type: 'button', class: 'btn', onclick: () => { setViewIconDone(false); state.viewIconOpen = false; rerender(); } }, '「追加済み」を取り消す') : null),
+    msg);
+}
+
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
 function renderAdmin() {
   state.offices = null;   // 事業所の追加・非表示をすぐ反映する
@@ -2382,6 +2461,7 @@ function renderAdmin() {
   fill(view,
     el('h1', null, '管理'),
     homeIconCard(),
+    viewIconCard('admin'),
     el('p', { class: 'muted' }, isAdmin ? 'この画面は管理者だけに表示されます（教育部には「見るだけの方の登録」だけが表示されます）。'
       : '理事・統括など、見るだけの方のGmailと、見られる事業所を登録します。登録・変更・停止はすべて管理者に記録されます。'),
     el('div', { class: 'tabs', role: 'tablist' }, tabs.map(([key, label]) =>
@@ -2753,10 +2833,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const q = new URLSearchParams(location.search);
     const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-    if (q.get('from') === 'home' || standalone) {
-      setHomeIconDone(true);
-      if (q.get('from') === 'home') history.replaceState(null, '', location.pathname);
-    }
+    if (q.get('from') === 'viewhome' || (VIEW_MODE && standalone)) setViewIconDone(true);
+    else if (q.get('from') === 'home' || standalone) setHomeIconDone(true);
+    if (q.get('from')) history.replaceState(null, '', location.pathname + (VIEW_MODE ? '?mode=view' : ''));
   } catch (e) { /* 判定できなくても続ける */ }
   $('enrollForm').addEventListener('submit', (ev) => { ev.preventDefault(); submitCode('enrollCode', 'enrollMsg', ev.submitter || ev.target.querySelector('[type=submit]')); });
   $('codeForm').addEventListener('submit', (ev) => { ev.preventDefault(); submitCode('codeInput', 'codeMsg', ev.submitter || ev.target.querySelector('[type=submit]')); });
