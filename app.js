@@ -249,16 +249,19 @@ function go(view, opts) {
   if (view === 'admin' && !canWrite()) view = 'home';
   if ((view === 'consentPrep' || view === 'consent') && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
+  if (view === 'trainingForm' && !canWrite()) view = 'trainings';
+  if (opts && 'tid' in opts) state.trainingId = opts.tid;
   state.view = view;
   if (opts && 'id' in opts) state.recordId = opts.id;
-  const navKey = view.startsWith('record') || view === 'report' ? 'records' : view;
+  const navKey = view.startsWith('record') || view === 'report' ? 'records' : view.startsWith('training') ? 'trainings' : view;
   for (const b of document.querySelectorAll('nav [data-view]')) {
     if (b.dataset.view === navKey) { b.setAttribute('aria-current', 'page'); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
     else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
   $('view').classList.toggle('wide', view === 'report' || view === 'schedule' || view === 'stats');
-  const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin };
+  const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin,
+    trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail };
   (renderers[view] || renderHome)();
 }
 
@@ -1454,6 +1457,15 @@ async function renderSchedule() {
     for (const x of e.s) {
       const msg = el('p', { class: 'msg', role: 'status' });
       const acts = [];
+      if (x.type === '研修' && x.record_id) {
+        acts.push(el('button', { type: 'button', class: 'btn small', onclick: () => go('trainingDetail', { tid: x.record_id }) }, '研修の記録を見る'));
+      }
+      if (x.can_edit && x.status === '予定' && x.type === '研修') {
+        acts.push(el('button', { type: 'button', class: 'btn primary small', onclick: () => {
+          state.trainingPrefill = { schedule_id: x.id, date: x.date, time: x.time, training_kind: x.training_kind, office_id: x.office_id, place: x.place, staff: x.staff };
+          go('trainingForm', { tid: '' });
+        } }, 'この研修の記録を書く'));
+      }
       if (x.can_edit && x.status === '予定' && x.type !== '研修') {
         acts.push(el('button', { type: 'button', class: 'btn small primary', onclick: () => {
           state.prepPrefill = { office_id: x.office_id, names: x.names, schedule_id: x.id };
@@ -1733,7 +1745,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第14段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第15段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2481,6 +2493,255 @@ function viewIconCard(where) {
       done ? el('button', { type: 'button', class: 'btn', onclick: () => { setViewIconDone(false); state.viewIconOpen = false; rerender(); } }, '「追加済み」を取り消す') : null),
     msg);
 }
+
+// ---------- 研修記録（同意書なし。ログインした全員が見られ、教育部・管理者が書く） ----------
+const TRAINING_ACCEPT = '.pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif';
+const TRAINING_EXTS = TRAINING_ACCEPT.split(',').map((x) => x.slice(1));
+const TRAINING_FILE_MAX = 10 * 1024 * 1024;
+function fileIcon(name) {
+  const e = (String(name).toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+  if (e === 'pdf') return ['PDF', '#dc3c3d'];
+  if (e === 'ppt' || e === 'pptx') return ['PPT', '#f47230'];
+  if (e === 'doc' || e === 'docx') return ['Word', '#257de0'];
+  if (e === 'xls' || e === 'xlsx') return ['Excel', '#008a17'];
+  return ['画像', '#6a4ce2'];
+}
+function fileSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
+function fileBadge(name) { const [t, c] = fileIcon(name); return el('span', { class: 'file-badge', style: 'background:' + c }, t); }
+function placeText(t) { return t.office_name || t.place || ''; }
+function timeRange(t) { const tm = (t.held_raw || '').slice(11, 16); return tm ? tm + (t.end_time ? '〜' + t.end_time : '') : ''; }
+
+async function renderTrainings() {
+  const view = $('view');
+  const f = state.trainingFilter || (state.trainingFilter = { from: '', to: '', kind: '', office_id: '', q: '' });
+  let offices = [];
+  try { offices = await loadOffices(); } catch (e) { /* 下で表示 */ }
+  const list = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
+  const kindSel = el('select', { 'aria-label': '研修の種類' }, el('option', { value: '' }, 'すべて'));
+  const officeSel = select('tOffice', offices.map((o) => [o.id, o.name]), f.office_id, '全事業所・場所');
+  const q = el('input', { value: f.q, autocomplete: 'off', placeholder: '内容・参加者名・場所など' });
+  const run = () => { f.kind = kindSel.value; f.office_id = officeSel.value; f.q = q.value.trim(); renderTrainings(); };
+  const form = el('form', { class: 'card' },
+    periodPicker({ from: f.from, to: f.to }, (a, b) => { f.from = a; f.to = b; renderTrainings(); }),
+    el('div', { class: 'grid' }, field('研修の種類', kindSel), field('場所（事業所）', officeSel), field('キーワード', q)),
+    el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'btn primary' }, '検索'),
+      el('button', { type: 'button', class: 'btn', onclick: () => { state.trainingFilter = null; renderTrainings(); } }, '条件をクリア')));
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); run(); });
+  fill(view,
+    el('div', { class: 'head-row' }, el('h1', null, '研修記録'),
+      canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => { state.trainingPrefill = null; go('trainingForm', { tid: '' }); } }, '＋ 研修の記録を書く') : null),
+    el('p', { class: 'muted' }, '教育部が行った研修の記録です。ログインした全員が見られます（同意書はいりません）。'),
+    form,
+    el('h2', { class: 'period-now' }, periodText(f.from, f.to)),
+    list);
+  try {
+    const r = await api('listTrainings', f);
+    fill(kindSel, el('option', { value: '' }, 'すべて'), r.kinds.map((k) => el('option', { value: k, selected: k === f.kind }, k)));
+    if (f.kind && !r.kinds.includes(f.kind)) kindSel.append(el('option', { value: f.kind, selected: true }, f.kind));
+    fill(list, el('p', { class: 'muted', role: 'status' }, r.items.length + '件'),
+      ...(r.items.length ? r.items.map((t) => el('button', { type: 'button', class: 'rec', onclick: () => go('trainingDetail', { tid: t.id }) },
+        el('div', { class: 'top' }, el('span', { class: 'title' }, t.held_at.slice(0, 10) + (timeRange(t) ? ' ' + timeRange(t) : '')),
+          el('span', { class: 'badge train' }, t.training_kind), t.file_count ? el('span', { class: 'badge' }, '資料 ' + t.file_count) : null),
+        el('div', { class: 'meta' }, placeText(t) + '　参加 ' + t.participant_count + '名' + (t.staff_names.length ? '　担当：' + t.staff_names.join('・') : '')),
+        t.snippet ? el('div', { class: 'meta muted' }, t.snippet + (t.snippet.length >= 80 ? '…' : '')) : null))
+        : [el('p', { class: 'muted' }, 'この条件の研修記録はありません。')]));
+  } catch (e) { fill(list, el('p', { class: 'msg err' }, e.message)); }
+}
+
+async function renderTrainingDetail() {
+  const view = $('view');
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
+  let t;
+  try { t = (await api('getTraining', { id: state.trainingId })).training; }
+  catch (e) { fill(view, el('p', { class: 'msg err' }, e.message), el('button', { type: 'button', class: 'btn', onclick: () => go('trainings') }, '一覧へ戻る')); return; }
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const fileRow = (x) => {
+    const panel = el('div', { class: 'file-panel' });
+    const open = el('button', { type: 'button', class: 'btn small' }, '開く・保存');
+    open.addEventListener('click', async () => {
+      open.disabled = true; fill(panel, el('span', { class: 'muted' }, '読み込み中…'));
+      try {
+        const r = await api('getTrainingFile', { id: x.id });
+        const bin = atob(r.data); const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const url = URL.createObjectURL(new Blob([bytes], { type: r.mime }));
+        fill(panel,
+          /^image\/(jpeg|png|gif|webp)$/.test(r.mime) ? el('img', { src: url, alt: r.name, class: 'file-preview' }) : null,
+          el('div', { class: 'actions' },
+            el('a', { class: 'btn primary small', href: url, download: r.name }, '端末に保存する'),
+            el('a', { class: 'btn small', href: url, target: '_blank', rel: 'noopener' }, '別の画面で開く')));
+      } catch (e) { fill(panel, el('span', { class: 'msg err' }, e.message)); }
+      open.disabled = false;
+    });
+    const del = t.can_edit ? el('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+      if (!window.confirm('「' + x.name + '」を削除しますか？')) return;
+      try { await api('deleteTrainingFile', { id: x.id }); renderTrainingDetail(); } catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+    } }, '削除') : null;
+    return el('div', { class: 'file-row' },
+      el('div', { class: 'file-line' }, fileBadge(x.name), el('span', { class: 'file-name' }, x.name), el('span', { class: 'muted' }, fileSize(x.size)), open, del),
+      panel);
+  };
+  const byOffice = {};
+  for (const p of t.participants) { const k = p.office_name || '事業所なし'; (byOffice[k] = byOffice[k] || []).push(p); }
+  fill(view,
+    el('div', { class: 'head-row' },
+      el('button', { type: 'button', class: 'btn', onclick: () => go('trainings') }, '← 一覧へ'),
+      t.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('trainingForm', { tid: t.id }) }, '編集する') : null),
+    el('div', { class: 'card' },
+      el('div', { class: 'top' }, el('h1', { style: 'margin:0' }, t.training_kind), el('span', { class: 'badge train' }, '研修')),
+      el('dl', { class: 'info' },
+        [['実施日時', t.held_at.slice(0, 10) + (timeRange(t) ? '　' + timeRange(t) : '')], ['場所', placeText(t)], ['担当', t.staff_names.join('・') || '未定'],
+          ['参加者', t.participants.length + '名'], ['記録した人', t.created_by_name + '（最終更新 ' + t.updated_at + '）']]
+          .map(([k, v]) => el('div', null, el('dt', null, k), el('dd', null, v))))),
+    el('div', { class: 'card' }, el('h2', null, '研修の内容'), el('div', { class: 'long-text' }, t.content)),
+    t.notes ? el('div', { class: 'card' }, el('h2', null, '所感・次回に向けて'), el('div', { class: 'long-text' }, t.notes)) : null,
+    el('div', { class: 'card' }, el('h2', null, '参加者（' + t.participants.length + '名）'),
+      t.participants.length ? Object.entries(byOffice).map(([k, ps]) => el('div', { class: 'part-group' },
+        el('h3', null, k + '（' + ps.length + '名）'),
+        el('ul', { class: 'part-list' }, ps.map((p) => el('li', null, p.name, p.job ? el('span', { class: 'muted' }, '（' + p.job + '）') : null)))))
+        : el('p', { class: 'muted' }, '参加者の登録はありません。')),
+    el('div', { class: 'card' }, el('h2', null, '資料（' + t.files.length + '）'),
+      t.files.length ? el('div', { class: 'list' }, t.files.map(fileRow)) : el('p', { class: 'muted' }, '資料の添付はありません。'),
+      el('p', { class: 'muted' }, '資料を開いたことは記録に残ります。保存した資料の扱いには気をつけてください。')),
+    t.can_delete ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      if (!window.confirm('この研修記録と資料をすべて削除します。よろしいですか？')) return;
+      try { await api('adminDeleteTraining', { id: t.id }); go('trainings'); } catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+    } }, 'この研修記録を削除（管理者）')) : null,
+    msg);
+}
+
+async function renderTrainingForm() {
+  const view = $('view');
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
+  let opt, offices, t = null;
+  try {
+    [opt, offices] = await Promise.all([api('trainingOptions'), loadOffices()]);
+    if (state.trainingId) t = (await api('getTraining', { id: state.trainingId })).training;
+  } catch (e) { fill(view, el('p', { class: 'msg err' }, e.message)); return; }
+  const pre = t || state.trainingPrefill || {};
+  const heldRaw = t ? t.held_raw : (pre.date ? pre.date + (pre.time ? 'T' + pre.time : '') : todayYmd());
+  const date = el('input', { type: 'date', value: heldRaw.slice(0, 10) });
+  const start = el('input', { type: 'time', value: heldRaw.slice(11, 16) });
+  const end = el('input', { type: 'time', value: (t && t.end_time) || '' });
+  const kinds = opt.kinds.slice();
+  if (pre.training_kind && !kinds.includes(pre.training_kind)) kinds.push(pre.training_kind);
+  const kind = select('', kinds, pre.training_kind || '', '選んでください');
+  const office = el('select', null, el('option', { value: '' }, '事業所以外（下に場所を書く）'), offices.map((o) => el('option', { value: o.id, selected: o.id === pre.office_id }, o.name)));
+  const place = el('input', { value: pre.place || '', maxlength: '100', autocomplete: 'off', placeholder: '例：本部 会議室' });
+  const placeField = field('そのほかの場所', place);
+  const syncPlace = () => { placeField.hidden = !!office.value; };
+  office.addEventListener('change', syncPlace);
+  const chosenStaff = t ? t.staff : (pre.staff && pre.staff.length ? pre.staff : [state.user.email]);
+  const staffBoxes = opt.staff.map((u) => el('input', { type: 'checkbox', value: u.email, checked: chosenStaff.includes(u.email) }));
+
+  // 参加者（何名でも）
+  const partBox = el('div', { class: 'part-rows' });
+  const partCount = el('span', { class: 'badge' });
+  const officeOpts = (sel) => [el('option', { value: '' }, '事業所')].concat(offices.map((o) => el('option', { value: o.id, selected: o.id === sel }, o.name)));
+  const jobOpts = (sel) => [el('option', { value: '' }, '職種')].concat(opt.jobs.map((j) => el('option', { value: j, selected: j === sel }, j)));
+  const countParts = () => { partCount.textContent = [...partBox.querySelectorAll('.p-name')].filter((i) => i.value.trim()).length + '名'; };
+  const addPart = (p, focus) => {
+    const nm = el('input', { class: 'p-name', value: (p && p.name) || '', maxlength: '50', autocomplete: 'off', placeholder: '氏名', 'aria-label': '参加者の氏名' });
+    nm.addEventListener('input', countParts);
+    const row = el('div', { class: 'part-row' }, nm,
+      el('select', { class: 'p-office', 'aria-label': '事業所' }, officeOpts((p && p.office_id) || '')),
+      el('select', { class: 'p-job', 'aria-label': '職種' }, jobOpts((p && p.job) || '')),
+      el('button', { type: 'button', class: 'btn small', 'aria-label': 'この行を消す', onclick: () => { row.remove(); countParts(); } }, '×'));
+    partBox.append(row);
+    if (focus) nm.focus();
+    countParts();
+  };
+  (t ? t.participants : []).forEach((p) => addPart(p));
+  if (!partBox.children.length) addPart();
+  const bulk = el('textarea', { rows: '4', placeholder: '例：\n山田 花子\n佐藤 一郎、鈴木 二郎' });
+  const bulkOffice = el('select', { 'aria-label': 'まとめて追加する方の事業所' }, officeOpts(''));
+  const addBulk = el('button', { type: 'button', class: 'btn small' }, 'この名前をまとめて追加');
+  addBulk.addEventListener('click', () => {
+    const names = bulk.value.split(/[\n、,，\t]+/).map((n) => n.trim().replace(/\s*さん$/, '')).filter(Boolean);
+    for (const r of [...partBox.children]) if (!r.querySelector('.p-name').value.trim()) r.remove();
+    names.forEach((n) => addPart({ name: n, office_id: bulkOffice.value }));
+    bulk.value = '';
+  });
+
+  const content = el('textarea', { rows: '16', class: 'long-input', maxlength: '30000' }, (t && t.content) || '');
+  const notes = el('textarea', { rows: '6', class: 'long-input', maxlength: '10000' }, (t && t.notes) || '');
+  const counter = (ta, max) => { const c = el('span', { class: 'muted char-count' }); const u = () => { c.textContent = ta.value.length + ' / ' + max + '文字'; }; ta.addEventListener('input', u); u(); return c; };
+
+  // 資料（保存と同時に送る）
+  const queue = [];
+  const qList = el('div', { class: 'list' });
+  const fileInput = el('input', { type: 'file', multiple: true, accept: TRAINING_ACCEPT, class: 'file-input' });
+  const fileMsg = el('p', { class: 'msg', role: 'status' });
+  const drawQueue = () => fill(qList, queue.map((f, i) => el('div', { class: 'file-line' }, fileBadge(f.name), el('span', { class: 'file-name' }, f.name), el('span', { class: 'muted' }, fileSize(f.size)),
+    el('button', { type: 'button', class: 'btn small', onclick: () => { queue.splice(i, 1); drawQueue(); } }, '外す'))));
+  fileInput.addEventListener('change', () => {
+    const bad = [];
+    for (const f of fileInput.files) {
+      const ext = (f.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+      if (!TRAINING_EXTS.includes(ext)) bad.push(f.name + '（この種類は添付できません）');
+      else if (f.size > TRAINING_FILE_MAX) bad.push(f.name + '（10MBを超えています）');
+      else queue.push(f);
+    }
+    fileInput.value = '';
+    fileMsg.textContent = bad.length ? '添付できないもの：' + bad.join('、') : '';
+    fileMsg.classList.toggle('err', bad.length > 0);
+    drawQueue();
+  });
+  const existing = t ? t.files : [];
+
+  const msg = el('p', { class: 'msg', role: 'status' });
+  const save = el('button', { type: 'button', class: 'btn primary' }, t ? '変更を保存' : 'この内容で保存');
+  save.addEventListener('click', async () => {
+    const participants = [...partBox.children].map((r) => ({ name: r.querySelector('.p-name').value.trim(), office_id: r.querySelector('.p-office').value, job: r.querySelector('.p-job').value })).filter((p) => p.name);
+    save.disabled = true; msg.classList.remove('err'); msg.textContent = '保存しています…';
+    let id;
+    try {
+      id = (await api('saveTraining', { training: {
+        id: t ? t.id : '', held_at: date.value + (start.value ? 'T' + start.value : ''), end_time: end.value, training_kind: kind.value,
+        office_id: office.value, place: office.value ? '' : place.value, staff: staffBoxes.filter((b) => b.checked).map((b) => b.value),
+        participants, content: content.value, notes: notes.value, schedule_id: (!t && pre.schedule_id) || '' } })).id;
+    } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; return; }
+    // 資料を1つずつ送る
+    const failed = [];
+    for (let i = 0; i < queue.length; i++) {
+      const f = queue[i];
+      msg.textContent = '資料を送っています（' + (i + 1) + ' / ' + queue.length + '）：' + f.name;
+      try {
+        const data = await new Promise((ok, ng) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1] || ''); rd.onerror = () => ng(new Error('ファイルを読み取れませんでした。')); rd.readAsDataURL(f); });
+        await api('uploadTrainingFile', { training_id: id, name: f.name, data });
+      } catch (e) { failed.push(f.name + '：' + e.message); }
+    }
+    state.trainingPrefill = null;
+    if (failed.length) {
+      window.alert('記録は保存しましたが、次の資料は送れませんでした。\n' + failed.join('\n') + '\n\n詳細画面の「編集する」から、もう一度添付してください。');
+    }
+    go('trainingDetail', { tid: id });
+  });
+  syncPlace();
+  fill(view,
+    el('div', { class: 'head-row' }, el('h1', null, t ? '研修記録の編集' : '研修の記録を書く'),
+      el('button', { type: 'button', class: 'btn', onclick: () => (t ? go('trainingDetail', { tid: t.id }) : go('trainings')) }, 'やめる')),
+    el('div', { class: 'card' }, el('h2', null, 'いつ・どこで'),
+      el('div', { class: 'grid' }, field('実施日', date), field('始まり', start), field('終わり', end)),
+      el('div', { class: 'grid' }, field('研修の種類', kind), field('場所（事業所）', office)), placeField,
+      el('div', { class: 'field' }, el('span', { style: 'font-size:14px;font-weight:600' }, '担当した教育部'),
+        el('div', { class: 'member-grid', style: 'padding-left:0' }, opt.staff.map((u, i) => el('label', { class: 'choice' }, staffBoxes[i], u.name))))),
+    el('div', { class: 'card' }, el('div', { class: 'top' }, el('h2', { style: 'margin:0' }, '参加者'), partCount),
+      el('p', { class: 'muted' }, '何名でも追加できます。事業所と職種は分かる範囲で選んでください（空欄でもかまいません）。'),
+      partBox,
+      el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn small', onclick: () => addPart(null, true) }, '＋ 参加者を1人追加')),
+      el('details', null, el('summary', { style: 'cursor:pointer' }, '名前をまとめて貼り付けて追加する'),
+        el('div', { class: 'field' }, bulk), el('div', { class: 'grid' }, field('この方たちの事業所', bulkOffice)), el('div', { class: 'actions' }, addBulk))),
+    el('div', { class: 'card' }, el('h2', null, '研修の内容'), content, counter(content, 30000)),
+    el('div', { class: 'card' }, el('h2', null, '所感・次回に向けて'), notes, counter(notes, 10000)),
+    el('div', { class: 'card' }, el('h2', null, '資料の添付'),
+      el('p', { class: 'muted' }, 'パワーポイント・PDF・Word・Excel・画像（jpg・png など）を添付できます。1ファイル10MBまで、1件に30ファイルまで。「保存」を押すと送られます。'),
+      existing.length ? el('div', null, el('h3', null, 'すでに添付している資料'), el('div', { class: 'list' }, existing.map((x) => el('div', { class: 'file-line' }, fileBadge(x.name), el('span', { class: 'file-name' }, x.name), el('span', { class: 'muted' }, fileSize(x.size)))))) : null,
+      el('label', { class: 'btn file-pick' }, '資料を選ぶ', fileInput), fileMsg, qList),
+    el('div', { class: 'actions' }, save), msg);
+}
+
+function todayYmd() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
 // ---------- 管理（利用者：教育部と管理者／事業所・記録：管理者だけ） ----------
 function renderAdmin() {

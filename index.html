@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <title>友の会 面談共有</title>
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32-v2.png">
 <link rel="apple-touch-icon" href="apple-touch-icon-v2.png">
@@ -255,6 +255,24 @@ html.view-mode header.top .brand::after{content:"見る用";display:inline-block
 .upgrade-card{width:min(420px,100%);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 .view-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;background:rgba(255,255,255,.9);border:1px solid #cfe0d8;border-left:6px solid #2f6b64;border-radius:12px;padding:10px 14px;font-size:14px}
 .home-icon.view{border-left:6px solid #2f6b64}
+/* 研修記録 */
+.file-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.file-name{flex:1 1 180px;word-break:break-all;font-weight:600}
+.file-badge{display:inline-block;min-width:44px;text-align:center;color:#fff;font-size:12px;font-weight:700;border-radius:6px;padding:3px 6px}
+.file-row{border-bottom:1px solid #eceae4;padding:8px 0}
+.file-panel:empty{display:none}
+.file-panel{margin-top:8px}
+.file-preview{max-width:100%;max-height:420px;border-radius:8px;border:1px solid #e3e3e3;display:block;margin-bottom:8px}
+.file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.file-pick{position:relative;cursor:pointer;align-self:flex-start}
+.part-rows{display:flex;flex-direction:column;gap:8px}
+.part-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1.2fr) minmax(0,1fr) auto;gap:6px;align-items:center}
+@media (max-width:560px){.part-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;padding-bottom:8px;border-bottom:1px dashed #dcd9d0}.part-row .p-name{grid-column:1 / 3;grid-row:1}.part-row button{grid-column:3;grid-row:1}.part-row .p-office{grid-column:1;grid-row:2}.part-row .p-job{grid-column:2;grid-row:2}}
+.part-group h3{font-size:15px;margin:10px 0 4px}
+.part-list{margin:0;padding-left:20px;columns:2 220px;column-gap:24px}
+.long-text{white-space:pre-wrap;line-height:1.8;word-break:break-word}
+.long-input{width:100%;box-sizing:border-box;font:inherit;line-height:1.7;padding:10px;border:1px solid #b9b6ad;border-radius:8px;resize:vertical;min-height:120px}
+.char-count{align-self:flex-end;font-size:13px}
 /* 研修の予定（面談とは別の色）・新しい方への案内・ほかのアプリ */
 .cal-item.train{background:#efe9fb;color:#4a3a8c;border-color:#d6caf3}
 .cal-d .cal-item{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
@@ -348,6 +366,7 @@ html.view-mode header.top .brand::after{content:"見る用";display:inline-block
       <button type="button" data-view="home">ホーム</button>
       <button type="button" data-view="schedule">予定</button>
       <button type="button" data-view="records">面談記録</button>
+      <button type="button" data-view="trainings">研修記録</button>
       <button type="button" data-view="issues">課題</button>
       <button type="button" data-view="stats">集計</button>
       <button type="button" data-view="admin" data-admin-only hidden>管理</button>
