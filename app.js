@@ -20,7 +20,11 @@ if (VIEW_MODE) {
   } catch (e) { /* 切り替えられなくても使える */ }
 }
 
-const IDLE_MS = 15 * 60 * 1000;
+// ログインは24時間有効（サーバー側で期限を管理）。端末に覚えておき、アプリを閉じてもそのまま入れる
+const TOKEN_KEY = 'mtoken';
+function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* 保存できなくても続ける */ } }
+function loadToken() { try { return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY); } catch (e) { return null; } }
+function dropToken() { try { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* 無視 */ } }
 const JOBS = ['管理者', 'サービス管理責任者', '看護師', '世話人', '支援員', 'ドライバー'];
 const KINDS = ['フォローアップ面談', '新入職員面談', '役職者面談'];
 const SCOPES = [
@@ -188,7 +192,7 @@ function finishLogin(r) {
   state.token = r.token;
   state.user = r.user;
   state.pending = null;
-  try { sessionStorage.setItem('mtoken', r.token); } catch (e) { /* 保存できなくても続ける */ }
+  saveToken(r.token);
   startApp();
 }
 
@@ -206,7 +210,7 @@ function signOut(message, isErr) {
   const token = state.token;
   state.token = null;
   state.user = null;
-  try { sessionStorage.removeItem('mtoken'); } catch (e) { /* 無視 */ }
+  dropToken();
   if (token) call('logout', { token }).catch(() => {});
   $('wm').replaceChildren();
   $('view').replaceChildren();
@@ -247,7 +251,7 @@ function viewOnly(json) {
 
 // ---------- 書きかけの保存 ----------
 // 入力画面から別のタブへ移っても、画面をそのまま取っておき、戻ったら続きを書ける。
-// 端末には保存しない（ログアウト・自動ログアウト・再読み込みで消える）。
+// 端末には保存しない（ログアウト・再読み込みで消える）。
 const FORM_VIEWS = { recordForm: '面談記録', trainingForm: '研修記録' };
 function formKey(view) {
   if (view === 'recordForm') return 'rec:' + (state.recordId || '') + ':' + (state.recordId ? '' : (state.consents || []).map((c) => c.id).join(','));
@@ -1829,7 +1833,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第16段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第17段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -3238,7 +3242,7 @@ async function adminGuide(box) {
       : ['Chrome でアプリを開き、右上の「︙」→「ホーム画面に追加」→「追加」を押します。']]);
   }
   steps.push(['気をつけること', [
-    '15分操作しないと、自動でログアウトします。',
+    'ログインは24時間有効です。スマホを人に貸すときや、共用のパソコンで使ったあとは「ログアウト」を押してください。',
     '画面の内容は、ほかの人に見せたり、スクリーンショットを送ったりしないでください。',
     writer ? 'スマホを買い替えるときは、6桁コードの再設定が必要です。先に松田に知らせてください。' : 'わからないことがあれば、教育部にお問い合わせください。']]);
   const text = '【友の会 面談共有アプリの使い始め方】\n' + (writer ? '（教育部の方用）' : '（理事・統括の方用）') + '\n\n' +
@@ -3318,25 +3322,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 右クリック禁止（記録の持ち出し防止のため）
   document.addEventListener('contextmenu', (ev) => { if (state.token) ev.preventDefault(); });
 
-  // 入力や操作をしている間は、ログイン状態を保つ（記録を書いている途中でログアウトしないように）
-  let lastTouch = Date.now();
-  for (const ev of ['keydown', 'input', 'pointerdown', 'scroll']) document.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
-  setInterval(() => {
-    if (state.token && Date.now() - lastTouch < 4 * 60 * 1000) api('me').catch(() => {});
-  }, 4 * 60 * 1000);
-
-  // 一定時間操作がなければログアウト・透かしの時刻を更新
-  setInterval(() => {
-    if (!state.token) return;
-    if (Date.now() - Math.max(state.lastActive, lastTouch) > IDLE_MS) signOut('一定時間操作がなかったため、ログアウトしました。', false);
-    else drawWatermark();
-  }, 30 * 1000);
+  // 透かしの時刻を更新（ログインは24時間有効なので、操作がなくてもログアウトしない）
+  setInterval(() => { if (state.token) drawWatermark(); }, 30 * 1000);
 
   initGoogle();
 
-  // 同じタブで再読み込みした場合は、ログイン状態を引き継ぐ
-  let saved = null;
-  try { saved = sessionStorage.getItem('mtoken'); } catch (e) { /* 無視 */ }
+  // ログインから24時間以内なら、アプリを閉じて開き直してもそのまま入れる
+  const saved = loadToken();
   if (saved && configured()) {
     state.token = saved;
     try {
