@@ -284,8 +284,18 @@ function discardDraft(key) { if (state.drafts) delete state.drafts[key]; }
 function draftNotices(only) {
   const ds = state.drafts || {};
   const keys = Object.keys(ds).filter((k) => !only || ds[k].view === only);
-  if (!keys.length) return null;
-  return el('div', { class: 'list' }, keys.map((k) => {
+  // 端末に残っている研修記録の控え（画面を取っておいたものと重ならないもの）
+  const dev = (!only || only === 'trainingForm') ? Object.entries(trDraftAll()).filter(([k, d]) => state.user && d.email === state.user.email && !ds[k]) : [];
+  const devNotes = dev.map(([k, d]) => el('div', { class: 'notice draft-note' },
+    el('strong', null, '保存されていない研修記録の書きかけがあります'), el('span', { class: 'muted' }, '（' + new Date(d.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + 'ごろ）'),
+    el('div', { class: 'actions', style: 'margin-top:6px' },
+      el('button', { type: 'button', class: 'btn primary small', onclick: () => {
+        const m = k.match(/^tr:([^:]*):(.*)$/) || [];
+        state.trainingId = m[1] || ''; state.trainingPrefill = m[2] ? { schedule_id: m[2] } : null;
+        go('trainingForm');
+      } }, '開いて続きを書く'))));
+  if (!keys.length && !devNotes.length) return null;
+  return el('div', { class: 'list' }, devNotes, keys.map((k) => {
     const d = ds[k];
     const tm = d.at.getHours() + ':' + String(d.at.getMinutes()).padStart(2, '0');
     return el('div', { class: 'notice draft-note' },
@@ -1058,8 +1068,14 @@ async function renderRecordForm() {
     } catch (e) {
       setMsg('fMsg', e.message, true);
       btn.disabled = false;
+      saveFailed(e);
     }
   });
+}
+
+// 保存できなかったときは、見落とさないよう画面の真ん中で知らせる（入力した内容はそのまま）
+function saveFailed(e) {
+  window.alert('保存できませんでした。\n\n' + e.message + '\n\n入力した内容は消えていません。直してから、もう一度「保存」を押してください。');
 }
 
 // ---------- 同意 ----------
@@ -2803,7 +2819,7 @@ async function renderTrainingForm() {
         id: t ? t.id : '', held_at: date.value + (start.value ? 'T' + start.value : ''), end_time: end.value, training_kind: kind.value,
         office_id: office.value, place: office.value ? '' : place.value, staff: staffBoxes.filter((b) => b.checked).map((b) => b.value),
         participants, content: content.value, notes: notes.value, schedule_id: (!t && pre.schedule_id) || '' } })).id;
-    } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; return; }
+    } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; saveFailed(e); return; }
     // 資料を1つずつ送る
     const failed = [];
     for (let i = 0; i < queue.length; i++) {
@@ -2814,6 +2830,7 @@ async function renderTrainingForm() {
         await api('uploadTrainingFile', { training_id: id, name: f.name, data });
       } catch (e) { failed.push(f.name + '：' + e.message); }
     }
+    trDraftPut(dkey, null);
     state.trainingPrefill = null;
     if (failed.length) {
       window.alert('記録は保存しましたが、次の資料は送れませんでした。\n' + failed.join('\n') + '\n\n詳細画面の「編集する」から、もう一度添付してください。');
@@ -2822,11 +2839,47 @@ async function renderTrainingForm() {
     go('trainingDetail', { tid: id });
   });
   syncPlace();
+  // ---- 端末の控え ----
+  const dkey = formKey('trainingForm');
+  const snapshot = () => ({
+    email: state.user.email, at: Date.now(), date: date.value, start: start.value, end: end.value, kind: kind.value, office: office.value, place: place.value,
+    staff: staffBoxes.filter((b) => b.checked).map((b) => b.value), content: content.value, notes: notes.value,
+    participants: [...partBox.children].map((r) => ({ name: r.querySelector('.p-name').value, office_id: r.querySelector('.p-office').value, job: r.querySelector('.p-job').value,
+      attend: r.querySelector('.p-attend').value, attend_time: r.querySelector('.p-time').value })).filter((p) => p.name.trim()),
+  });
+  let timer = 0;
+  const keep = () => { clearTimeout(timer); timer = setTimeout(() => { if (view.contains(content)) trDraftPut(dkey, snapshot()); }, 800); };
+  const restore = (d) => {
+    date.value = d.date || ''; start.value = d.start || ''; end.value = d.end || '';
+    if (d.kind && ![...kind.options].some((o) => o.value === d.kind)) kind.append(el('option', { value: d.kind }, d.kind));
+    kind.value = d.kind || ''; office.value = d.office || ''; place.value = d.place || ''; syncPlace();
+    staffBoxes.forEach((b) => { b.checked = (d.staff || []).includes(b.value); });
+    content.value = d.content || ''; notes.value = d.notes || '';
+    content.dispatchEvent(new Event('input')); notes.dispatchEvent(new Event('input'));
+    partBox.replaceChildren();
+    (d.participants || []).forEach((p) => addPart(p));
+    if (!partBox.children.length) addPart();
+  };
+  const saved = trDraftGet(dkey);
+  const restoreBar = saved ? el('div', { class: 'notice draft-note' },
+    el('strong', null, '保存されていない書きかけがこの端末に残っています'),
+    el('span', { class: 'muted' }, '（' + new Date(saved.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '・参加者 ' + (saved.participants || []).length + '名・内容 ' + (saved.content || '').length + '文字）'),
+    el('div', { class: 'actions', style: 'margin-top:6px' },
+      el('button', { type: 'button', class: 'btn primary small', onclick: () => { restore(saved); restoreBar.remove(); } }, '書きかけを戻す'),
+      el('button', { type: 'button', class: 'btn small', onclick: () => { if (window.confirm('この書きかけを消しますか？')) { trDraftPut(dkey, null); restoreBar.remove(); } } }, '消す')),
+    el('p', { class: 'muted', style: 'margin:6px 0 0' }, '※添付しようとしていた資料は残らないので、もう一度選んでください。')) : null;
+  // 画面全体で入力を見張る（前の入力画面の見張りは外す）
+  if (state.trKeep) { view.removeEventListener('input', state.trKeep); view.removeEventListener('change', state.trKeep); view.removeEventListener('click', state.trKeep); }
+  state.trKeep = (ev) => { if (ev.type !== 'click' || (ev.target.closest && ev.target.closest('.part-row button, .actions button'))) keep(); };
+  view.addEventListener('input', state.trKeep);
+  view.addEventListener('change', state.trKeep);
+  view.addEventListener('click', state.trKeep);
   fill(view,
+    restoreBar,
     el('div', { class: 'head-row' }, el('h1', null, t ? '研修記録の編集' : '研修の記録を書く'),
       el('button', { type: 'button', class: 'btn', onclick: () => {
         if (!window.confirm('入力した内容を消して、やめますか？')) return;
-        leaveForm(); state.trainingPrefill = null; (t ? go('trainingDetail', { tid: t.id }) : go('trainings'));
+        trDraftPut(formKey('trainingForm'), null); leaveForm(); state.trainingPrefill = null; (t ? go('trainingDetail', { tid: t.id }) : go('trainings'));
       } }, 'やめる')),
     el('div', { class: 'card' }, el('h2', null, 'いつ・どこで'),
       el('div', { class: 'grid' }, field('実施日', date), field('始まり', start), field('終わり', end)),
@@ -2848,6 +2901,13 @@ async function renderTrainingForm() {
       el('label', { class: 'btn file-pick' }, '資料を選ぶ', fileInput), fileMsg, qList),
     el('div', { class: 'actions' }, save), msg);
 }
+
+// 研修記録の書きかけの控え（この端末に保存。ページの読み込み直しや、アプリを閉じても戻せる。保存・やめる・ログアウトで消す）
+const TR_DRAFT_KEY = 'mendanTrainingDraft';
+function trDraftAll() { try { return JSON.parse(localStorage.getItem(TR_DRAFT_KEY) || '{}'); } catch (e) { return {}; } }
+function trDraftPut(key, data) { try { const all = trDraftAll(); if (data) all[key] = data; else delete all[key]; localStorage.setItem(TR_DRAFT_KEY, JSON.stringify(all)); } catch (e) { /* 保存できなくても続ける */ } }
+function trDraftGet(key) { const d = trDraftAll()[key]; return d && state.user && d.email === state.user.email ? d : null; }
+function trDraftClearAll() { try { localStorage.removeItem(TR_DRAFT_KEY); } catch (e) { /* 無視 */ } }
 
 function todayYmd() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
@@ -3252,7 +3312,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   for (const b of document.querySelectorAll('nav [data-view]')) b.addEventListener('click', () => go(b.dataset.view));
-  $('logoutBtn').addEventListener('click', () => signOut('ログアウトしました。', false));
+  $('logoutBtn').addEventListener('click', () => { trDraftClearAll(); signOut('ログアウトしました。', false); });
   $('recBtn').addEventListener('click', openUpgrade);
 
   // 右クリック禁止（記録の持ち出し防止のため）
