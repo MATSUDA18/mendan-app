@@ -3262,7 +3262,7 @@ async function adminGuide(box) {
       el('div', { class: 'field' }, el('span', { style: 'font-weight:600;font-size:14px' }, 'どなた向け？'), pick('who', [['kyoiku', '教育部の方（入力する人・6桁コードあり）'], ['viewer', '理事・統括の方（見るだけ）']])),
       el('div', { class: 'field' }, el('span', { style: 'font-weight:600;font-size:14px' }, 'その方のスマホ'), pick('phone', [['iphone', 'iPhone'], ['android', 'Android'], ['both', 'わからない（両方を書く）']]))),
     state.user.role === 'admin' ? el('div', { class: 'notice' },
-      el('strong', null, '管理者の方へ：'), '先に「利用者」タブでこの方のGmailを登録してください。Google Cloud の公開が済むまでは、Google Cloud の「対象 → テストユーザー」にもGmailを追加してください（追加しないとログインできません）。') : null,
+      el('strong', null, '管理者の方へ：'), '先に「利用者」タブでこの方のGmailを登録してください。登録したGmailだけがアプリに入れます。') : null,
     el('div', { class: 'card guide' },
       el('div', { class: 'guide-top' }, qr, el('div', null, el('h3', null, 'アプリのQRコード'), el('p', { class: 'muted' }, 'スマホのカメラで読み取ると、アプリが開きます。'), el('p', { style: 'word-break:break-all' }, appUrl))),
       el('ol', { class: 'guide-steps' }, steps.map(([t, list]) => el('li', null, el('strong', null, t),
