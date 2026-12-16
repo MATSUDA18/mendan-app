@@ -202,6 +202,7 @@ function signOut(message, isErr) {
   if (state.locked) setLocked(false);
   state.consents = null;
   state.consentDraft = null;
+  state.drafts = {};
   const token = state.token;
   state.token = null;
   state.user = null;
@@ -244,8 +245,63 @@ function viewOnly(json) {
   return json;
 }
 
+// ---------- 書きかけの保存 ----------
+// 入力画面から別のタブへ移っても、画面をそのまま取っておき、戻ったら続きを書ける。
+// 端末には保存しない（ログアウト・自動ログアウト・再読み込みで消える）。
+const FORM_VIEWS = { recordForm: '面談記録', trainingForm: '研修記録' };
+function formKey(view) {
+  if (view === 'recordForm') return 'rec:' + (state.recordId || '') + ':' + (state.recordId ? '' : (state.consents || []).map((c) => c.id).join(','));
+  if (view === 'trainingForm') return 'tr:' + (state.trainingId || '') + ':' + ((!state.trainingId && state.trainingPrefill && state.trainingPrefill.schedule_id) || '');
+  return '';
+}
+// 保存した・やめたときは、書きかけを残さない
+function leaveForm() { state.formExit = true; }
+function stashForm() {
+  const cur = state.view;
+  if (!FORM_VIEWS[cur]) return;
+  state.drafts = state.drafts || {};
+  const key = formKey(cur);
+  if (state.formExit) { delete state.drafts[key]; state.formExit = false; return; }
+  const nodes = [...$('view').childNodes];
+  if (!nodes.length || !$('view').querySelector('textarea, input')) return;
+  // 書きかけは1件ずつ別に取っておく（別の方の面談を始めても、前の書きかけは消えない）
+  const label = cur === 'recordForm'
+    ? ((state.consents && !state.recordId) ? state.consents.map((c) => c.subject_name).join('・') + ' さん' : '記録の編集')
+    : (state.trainingId ? '記録の編集' : '新しい研修');
+  state.drafts[key] = { view: cur, label, nodes, scroll: window.scrollY, recordId: state.recordId, trainingId: state.trainingId,
+    consents: state.consents, prefill: state.trainingPrefill, at: new Date() };
+}
+function resumeDraft(key) {
+  const d = state.drafts && state.drafts[key];
+  if (!d) return;
+  state.recordId = d.recordId; state.trainingId = d.trainingId;
+  if (d.consents) state.consents = d.consents;
+  state.trainingPrefill = d.prefill;
+  go(d.view);
+}
+function discardDraft(key) { if (state.drafts) delete state.drafts[key]; }
+// ホームや一覧に出す「書きかけがあります」
+function draftNotices(only) {
+  const ds = state.drafts || {};
+  const keys = Object.keys(ds).filter((k) => !only || ds[k].view === only);
+  if (!keys.length) return null;
+  return el('div', { class: 'list' }, keys.map((k) => {
+    const d = ds[k];
+    const tm = d.at.getHours() + ':' + String(d.at.getMinutes()).padStart(2, '0');
+    return el('div', { class: 'notice draft-note' },
+      el('strong', null, '書きかけの' + FORM_VIEWS[d.view] + 'があります'), el('span', { class: 'muted' }, '（' + d.label + '・' + tm + 'ごろ）'),
+      el('div', { class: 'actions', style: 'margin-top:6px' },
+        el('button', { type: 'button', class: 'btn primary small', onclick: () => resumeDraft(k) }, '続きを書く'),
+        el('button', { type: 'button', class: 'btn small', onclick: () => {
+          if (!window.confirm('書きかけの' + FORM_VIEWS[d.view] + '（' + d.label + '）を消しますか？')) return;
+          discardDraft(k); go(state.view);
+        } }, '書きかけを消す')));
+  }));
+}
+
 function go(view, opts) {
   if (state.locked && view !== 'consent' && view !== 'handback' && view !== 'passNext') return;   // 対象者が操作中は、他の画面に移れない
+  stashForm();
   if (view === 'admin' && !canWrite()) view = 'home';
   if ((view === 'consentPrep' || view === 'consent') && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
@@ -260,6 +316,15 @@ function go(view, opts) {
   }
   window.scrollTo(0, 0);
   $('view').classList.toggle('wide', view === 'report' || view === 'schedule' || view === 'stats');
+  // 書きかけがあれば、作り直さずにそのまま戻す
+  const dkey = FORM_VIEWS[view] ? formKey(view) : '';
+  const dr = dkey && state.drafts && state.drafts[dkey];
+  if (dr) {
+    $('view').replaceChildren(...dr.nodes);
+    delete state.drafts[dkey];
+    requestAnimationFrame(() => window.scrollTo(0, dr.scroll || 0));
+    return;
+  }
   const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin,
     trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail };
   (renderers[view] || renderHome)();
@@ -330,6 +395,7 @@ async function renderHome() {
   fill(view,
     viewBar,
     hero,
+    draftNotices(),
     VIEW_MODE && canWriteRole() ? viewIconCard('home') : null,
     canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
     linkBox,
@@ -425,6 +491,7 @@ async function renderRecords() {
   });
 
   fill(view,
+    draftNotices('recordForm'),
     el('div', { class: 'head-row' },
       el('h1', null, '面談記録'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める') : null),
@@ -947,7 +1014,7 @@ async function renderRecordForm() {
         noAi ? el('div', { style: 'margin-top:6px;font-weight:700' }, 'AIでの整理：しない（同意していない方がいます）') : null),
     el('div', { class: 'actions' },
       el('button', { type: 'submit', class: 'btn primary' }, editing ? '変更を保存する' : '登録する'),
-      el('button', { type: 'button', class: 'btn', onclick: () => (editing ? go('recordDetail', { id: rec.id }) : go('home')) }, editing ? 'やめる' : 'あとで入力する')),
+      el('button', { type: 'button', class: 'btn', onclick: () => { if (editing) { leaveForm(); go('recordDetail', { id: rec.id }); } else go('home'); } }, editing ? 'やめる' : 'あとで入力する')),
     editing ? null : el('p', { class: 'muted' }, '「あとで入力する」を押した場合は、ホームの「面談を始める」から、この同意の続きを入力できます（アプリを閉じたりログアウトしたりすると、同意を取り直しになります）。'),
     el('p', { id: 'fMsg', class: 'msg', role: 'status' }));
   if (issueCands.childElementCount === 0) issueCands.append(el('p', { class: 'muted' }, 'AIの返事を振り分けると、ここに課題の候補が出ます。記録の画面からも追加できます。'));
@@ -986,6 +1053,7 @@ async function renderRecordForm() {
         }).catch(() => {});
       }
       state.afterSave = !!(pasteBox && $('fPaste') && $('fPaste').value.trim());
+      leaveForm();
       go('recordDetail', { id: r.id });
     } catch (e) {
       setMsg('fMsg', e.message, true);
@@ -2528,6 +2596,7 @@ async function renderTrainings() {
       el('button', { type: 'button', class: 'btn', onclick: () => { state.trainingFilter = null; renderTrainings(); } }, '条件をクリア')));
   form.addEventListener('submit', (ev) => { ev.preventDefault(); run(); });
   fill(view,
+    draftNotices('trainingForm'),
     el('div', { class: 'head-row' }, el('h1', null, '研修記録'),
       canWrite() ? el('button', { type: 'button', class: 'btn primary', onclick: () => { state.trainingPrefill = null; go('trainingForm', { tid: '' }); } }, '＋ 研修の記録を書く') : null),
     el('p', { class: 'muted' }, '教育部が行った研修の記録です。ログインした全員が見られます（同意書はいりません）。'),
@@ -2715,12 +2784,16 @@ async function renderTrainingForm() {
     if (failed.length) {
       window.alert('記録は保存しましたが、次の資料は送れませんでした。\n' + failed.join('\n') + '\n\n詳細画面の「編集する」から、もう一度添付してください。');
     }
+    leaveForm();
     go('trainingDetail', { tid: id });
   });
   syncPlace();
   fill(view,
     el('div', { class: 'head-row' }, el('h1', null, t ? '研修記録の編集' : '研修の記録を書く'),
-      el('button', { type: 'button', class: 'btn', onclick: () => (t ? go('trainingDetail', { tid: t.id }) : go('trainings')) }, 'やめる')),
+      el('button', { type: 'button', class: 'btn', onclick: () => {
+        if (!window.confirm('入力した内容を消して、やめますか？')) return;
+        leaveForm(); state.trainingPrefill = null; (t ? go('trainingDetail', { tid: t.id }) : go('trainings'));
+      } }, 'やめる')),
     el('div', { class: 'card' }, el('h2', null, 'いつ・どこで'),
       el('div', { class: 'grid' }, field('実施日', date), field('始まり', start), field('終わり', end)),
       el('div', { class: 'grid' }, field('研修の種類', kind), field('場所（事業所）', office)), placeField,
