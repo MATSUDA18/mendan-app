@@ -290,6 +290,15 @@ function draftNotices(only) {
   const keys = Object.keys(ds).filter((k) => !only || ds[k].view === only);
   // 端末に残っている研修記録の控え（画面を取っておいたものと重ならないもの）
   const dev = (!only || only === 'trainingForm') ? Object.entries(trDraftAll()).filter(([k, d]) => state.user && d.email === state.user.email && !ds[k]) : [];
+  const recDev = (!only || only === 'recordForm') ? Object.entries(recDraftAll()).filter(([k, d]) => state.user && d.email === state.user.email && !ds[k]) : [];
+  const recNotes = recDev.map(([k, d]) => el('div', { class: 'notice draft-note' },
+    el('strong', null, '保存されていない面談記録の書きかけがあります'), el('span', { class: 'muted' }, '（' + d.label + '・' + new Date(d.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + 'ごろ）'),
+    el('div', { class: 'actions', style: 'margin-top:6px' },
+      el('button', { type: 'button', class: 'btn primary small', onclick: () => {
+        if (d.consents) { state.consents = d.consents; state.recordId = null; go('recordForm', { id: null }); }
+        else go('recordForm', { id: d.recordId });
+      } }, '開いて続きを書く'),
+      el('button', { type: 'button', class: 'btn small', onclick: () => { if (window.confirm('この書きかけを消しますか？（同意は残ります）')) { recDraftPut(k, null); go(state.view); } } }, '消す'))));
   const devNotes = dev.map(([k, d]) => el('div', { class: 'notice draft-note' },
     el('strong', null, '保存されていない研修記録の書きかけがあります'), el('span', { class: 'muted' }, '（' + new Date(d.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + 'ごろ）'),
     el('div', { class: 'actions', style: 'margin-top:6px' },
@@ -298,8 +307,8 @@ function draftNotices(only) {
         state.trainingId = m[1] || ''; state.trainingPrefill = m[2] ? { schedule_id: m[2] } : null;
         go('trainingForm');
       } }, '開いて続きを書く'))));
-  if (!keys.length && !devNotes.length) return null;
-  return el('div', { class: 'list' }, devNotes, keys.map((k) => {
+  if (!keys.length && !devNotes.length && !recNotes.length) return null;
+  return el('div', { class: 'list' }, recNotes, devNotes, keys.map((k) => {
     const d = ds[k];
     const tm = d.at.getHours() + ':' + String(d.at.getMinutes()).padStart(2, '0');
     return el('div', { class: 'notice draft-note' },
@@ -410,6 +419,7 @@ async function renderHome() {
     viewBar,
     hero,
     draftNotices(),
+    openConsentsCard(),
     VIEW_MODE && canWriteRole() ? viewIconCard('home') : null,
     canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
     linkBox,
@@ -1028,12 +1038,37 @@ async function renderRecordForm() {
         noAi ? el('div', { style: 'margin-top:6px;font-weight:700' }, 'AIでの整理：しない（同意していない方がいます）') : null),
     el('div', { class: 'actions' },
       el('button', { type: 'submit', class: 'btn primary' }, editing ? '変更を保存する' : '登録する'),
-      el('button', { type: 'button', class: 'btn', onclick: () => { if (editing) { leaveForm(); go('recordDetail', { id: rec.id }); } else go('home'); } }, editing ? 'やめる' : 'あとで入力する')),
-    editing ? null : el('p', { class: 'muted' }, '「あとで入力する」を押した場合は、ホームの「面談を始める」から、この同意の続きを入力できます（アプリを閉じたりログアウトしたりすると、同意を取り直しになります）。'),
+      el('button', { type: 'button', class: 'btn', onclick: () => { if (editing) { recDraftPut(formKey('recordForm'), null); leaveForm(); go('recordDetail', { id: rec.id }); } else go('home'); } }, editing ? 'やめる' : 'あとで入力する')),
+    editing ? null : el('p', { class: 'muted' }, '「あとで入力する」を押したり、アプリを閉じたりしても、同意はサーバーに残っています。ホームの「同意済みで、記録がまだの方」から続きを書けます（同意から' + 7 + '日以内）。書きかけの文章もこの端末に控えています。'),
     el('p', { id: 'fMsg', class: 'msg', role: 'status' }));
   if (issueCands.childElementCount === 0) issueCands.append(el('p', { class: 'muted' }, 'AIの返事を振り分けると、ここに課題の候補が出ます。記録の画面からも追加できます。'));
 
-  fill(view, el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), pasteBox, form);
+  // ---- 書きかけの控え（この端末。アプリを閉じても戻せる。保存・やめる・ログアウトで消す） ----
+  const rkey = formKey('recordForm');
+  const recSnap = () => ({
+    email: state.user.email, at: Date.now(), label: editing ? '記録の編集' : state.consents.map((c) => c.subject_name).join('・') + ' さん',
+    consents: editing ? null : state.consents, recordId: editing ? rec.id : '', duration,
+    issues: issueCands ? [...issueCands.querySelectorAll('input[name=newIssue]')].map((i) => ({ t: i.value, on: i.checked })) : [],
+    controls: snapControls(form, '[name=newIssue]'), paste: $('fPaste') ? $('fPaste').value : '',
+  });
+  let rtimer = 0;
+  const rkeep = () => { clearTimeout(rtimer); rtimer = setTimeout(() => { if (view.contains(form)) recDraftPut(rkey, recSnap()); }, 800); };
+  const rsaved = recDraftGet(rkey);
+  const recRestoreBar = rsaved ? el('div', { class: 'notice draft-note' },
+    el('strong', null, '保存されていない書きかけがこの端末に残っています'),
+    el('span', { class: 'muted' }, '（' + new Date(rsaved.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + 'ごろ）'),
+    el('div', { class: 'actions', style: 'margin-top:6px' },
+      el('button', { type: 'button', class: 'btn primary small', onclick: () => {
+        restoreControls(form, rsaved.controls, '[name=newIssue]');
+        if (rsaved.duration) setDuration(rsaved.duration);
+        if (issueCands && rsaved.issues && rsaved.issues.length) fill(issueCands, ...rsaved.issues.map((x) => el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'newIssue', value: x.t, checked: x.on }), x.t)));
+        if ($('fPaste') && rsaved.paste) $('fPaste').value = rsaved.paste;
+        recRestoreBar.remove();
+      } }, '書きかけを戻す'),
+      el('button', { type: 'button', class: 'btn small', onclick: () => { if (window.confirm('この書きかけを消しますか？')) { recDraftPut(rkey, null); recRestoreBar.remove(); } } }, '消す'))) : null;
+  fill(view, recRestoreBar, el('h1', null, editing ? '面談記録の編集' : '面談記録の登録'), pasteBox, form);
+  for (const ev of ['input', 'change']) { form.addEventListener(ev, rkeep); if (pasteBox) pasteBox.addEventListener(ev, rkeep); }
+  form.addEventListener('click', rkeep);
   if (legacy) { drawMembers(); $('fOffice').addEventListener('change', drawMembers); }
   drawDuration(false);
   $('fHeld').addEventListener('input', () => drawDuration(!otherBox.hidden));
@@ -1067,6 +1102,7 @@ async function renderRecordForm() {
         }).catch(() => {});
       }
       state.afterSave = !!(pasteBox && $('fPaste') && $('fPaste').value.trim());
+      recDraftPut(rkey, null);
       leaveForm();
       go('recordDetail', { id: r.id });
     } catch (e) {
@@ -1833,7 +1869,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第18段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第19段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2935,6 +2971,58 @@ async function renderTrainingForm() {
     el('div', { class: 'actions' }, save), msg);
 }
 
+// ---- 入力欄の控え（並び順と名前で覚えて戻す） ----
+function snapControls(root, skip) {
+  return [...root.querySelectorAll('input, select, textarea')].filter((c) => c.type !== 'file' && !(skip && c.matches(skip)))
+    .map((c, i) => ({ k: c.id || (c.name ? c.name + '@' + (c.type === 'checkbox' || c.type === 'radio' ? c.value : i) : '#' + i), v: c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value }));
+}
+function restoreControls(root, snap, skip) {
+  const ctrls = [...root.querySelectorAll('input, select, textarea')].filter((c) => c.type !== 'file' && !(skip && c.matches(skip)));
+  const map = new Map((snap || []).map((x) => [x.k, x.v]));
+  ctrls.forEach((c, i) => {
+    const k = c.id || (c.name ? c.name + '@' + (c.type === 'checkbox' || c.type === 'radio' ? c.value : i) : '#' + i);
+    if (!map.has(k)) return;
+    if (c.type === 'checkbox' || c.type === 'radio') c.checked = !!map.get(k); else c.value = map.get(k);
+    c.dispatchEvent(new Event('input', { bubbles: true })); c.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+// 面談記録の書きかけの控え（この端末。同じGmailのときだけ戻せる）
+const REC_DRAFT_KEY = 'mendanRecordDraft';
+function recDraftAll() { try { return JSON.parse(localStorage.getItem(REC_DRAFT_KEY) || '{}'); } catch (e) { return {}; } }
+function recDraftPut(key, data) { try { const all = recDraftAll(); if (data) all[key] = data; else delete all[key]; localStorage.setItem(REC_DRAFT_KEY, JSON.stringify(all)); } catch (e) { /* 保存できなくても続ける */ } }
+function recDraftGet(key) { const d = recDraftAll()[key]; return d && state.user && d.email === state.user.email ? d : null; }
+
+// 同意済みで、記録がまだの方（サーバーに残っている同意から、記録を書き始める）
+function openConsentsCard() {
+  if (!canWrite()) return null;
+  const box = el('div');
+  api('openConsents').then((r) => {
+    if (!r.items || !r.items.length) return;
+    const checks = r.items.map((c) => el('input', { type: 'checkbox', value: c.id }));
+    const msg = el('p', { class: 'msg', role: 'status' });
+    const go1 = el('button', { type: 'button', class: 'btn primary' }, '選んだ方の記録を書く');
+    go1.addEventListener('click', () => {
+      const got = r.items.filter((c, i) => checks[i].checked);
+      if (!got.length) { msg.textContent = '記録を書く方を選んでください（同時面談なら、同じ事業所の方を複数選べます）。'; msg.classList.add('err'); return; }
+      if (got.some((c) => c.office_id !== got[0].office_id)) { msg.textContent = '同時面談は、同じ事業所の方だけにしてください。'; msg.classList.add('err'); return; }
+      if (got.length > 6) { msg.textContent = '同時面談は6名までです。'; msg.classList.add('err'); return; }
+      state.consents = got; state.recordId = null;
+      go('recordForm', { id: null });
+    });
+    fill(box, el('div', { class: 'card open-consents' },
+      el('h2', null, '同意済みで、記録がまだの方（' + r.items.length + '）'),
+      el('p', { class: 'muted' }, 'アプリを閉じても、同意はここに残っています。選んで記録を書いてください（同意から' + r.valid_days + '日以内）。'),
+      el('div', { class: 'list' }, r.items.map((c, i) => {
+        if (r.items.length === 1) checks[i].checked = true;
+        return el('label', { class: 'choice' }, checks[i],
+          el('span', null, el('strong', null, c.subject_name + ' さん'), '　' + c.office_name,
+            el('span', { class: 'muted' }, '　同意：' + c.signed_at + '（あと' + c.days_left + '日）')));
+      })),
+      el('div', { class: 'actions' }, go1), msg));
+  }).catch(() => { /* サーバーが古いときは出さない */ });
+  return box;
+}
+
 // 研修記録の書きかけの控え（この端末に保存。ページの読み込み直しや、アプリを閉じても戻せる。保存・やめる・ログアウトで消す）
 const TR_DRAFT_KEY = 'mendanTrainingDraft';
 function trDraftAll() { try { return JSON.parse(localStorage.getItem(TR_DRAFT_KEY) || '{}'); } catch (e) { return {}; } }
@@ -3345,7 +3433,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   for (const b of document.querySelectorAll('nav [data-view]')) b.addEventListener('click', () => go(b.dataset.view));
-  $('logoutBtn').addEventListener('click', () => { trDraftClearAll(); signOut('ログアウトしました。', false); });
+  $('logoutBtn').addEventListener('click', () => { trDraftClearAll(); try { localStorage.removeItem(REC_DRAFT_KEY); } catch (e) { /* 無視 */ } signOut('ログアウトしました。', false); });
   $('recBtn').addEventListener('click', openUpgrade);
 
   // 右クリック禁止（記録の持ち出し防止のため）
