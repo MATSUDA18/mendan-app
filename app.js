@@ -325,7 +325,7 @@ function draftNotices(only) {
 function go(view, opts) {
   if (state.locked && view !== 'consent' && view !== 'handback' && view !== 'passNext') return;   // 対象者が操作中は、他の画面に移れない
   stashForm();
-  if (view === 'admin' && !canWrite()) view = 'home';
+  if ((view === 'admin' || view === 'consents') && !canWrite()) view = 'home';
   if ((view === 'consentPrep' || view === 'consent') && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
   if (view === 'trainingForm' && !canWrite()) view = 'trainings';
@@ -349,7 +349,7 @@ function go(view, opts) {
     return;
   }
   const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin,
-    trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail };
+    trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail, consents: renderConsents };
   (renderers[view] || renderHome)();
 }
 
@@ -1869,7 +1869,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第19段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第20段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2616,6 +2616,67 @@ function viewIconCard(where) {
       el('button', { type: 'button', class: 'btn' + (where === 'home' ? ' primary' : ''), onclick: () => { setViewIconDone(true); state.viewIconOpen = false; rerender(); } }, done ? '閉じる' : '見る用のアイコンを追加しました'),
       done ? el('button', { type: 'button', class: 'btn', onclick: () => { setViewIconDone(false); state.viewIconOpen = false; rerender(); } }, '「追加済み」を取り消す') : null),
     msg);
+}
+
+// ---------- 同意書の確認（管理者はすべて、教育部は自分が取ったもの） ----------
+async function renderConsents() {
+  const view = $('view');
+  const f = state.consentFilter || (state.consentFilter = { from: '', to: '', status: '', q: '' });
+  const list = el('div', { class: 'list' }, el('p', { class: 'muted' }, '読み込み中…'));
+  const q = el('input', { value: f.q, autocomplete: 'off', placeholder: '例：大原' });
+  const chips = el('div', { class: 'chips' }, [['', 'すべて'], ['pending', '記録がまだ'], ['active', '記録済み'], ['withdrawn', '取り消し']].map(([v, l]) =>
+    el('button', { type: 'button', 'aria-pressed': String(f.status === v), onclick: () => { f.status = v; renderConsents(); } }, l)));
+  const form = el('form', { class: 'card' },
+    periodPicker({ from: f.from, to: f.to }, (a, b) => { f.from = a; f.to = b; renderConsents(); }),
+    el('div', { class: 'grid' }, field('対象者の氏名', q)), chips,
+    el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'btn primary' }, '検索')));
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); f.q = q.value.trim(); renderConsents(); });
+  fill(view,
+    el('h1', null, '同意書'),
+    el('p', { class: 'muted' }, '面談の前にいただいた同意書の確認です。管理者はすべて、教育部の方は自分が取った同意書を見られます。中身を見たことは記録に残ります。'),
+    form, el('h2', { class: 'period-now' }, periodText(f.from, f.to)), list);
+  let r;
+  try { r = await api('listConsents', f); } catch (e) { fill(list, el('p', { class: 'msg err' }, e.message)); return; }
+  const badgeCls = (c) => (c.status === 'active' ? '' : c.status === 'withdrawn' || c.expired ? ' off' : ' warn');
+  const row = (c) => {
+    const panel = el('div', { class: 'consent-panel' });
+    const open = el('button', { type: 'button', class: 'btn small' }, '中身を見る');
+    open.addEventListener('click', async () => {
+      if (panel.childNodes.length) { panel.replaceChildren(); open.textContent = '中身を見る'; return; }
+      open.disabled = true;
+      try {
+        const d = (await api('getConsent', { id: c.id })).consent;
+        const sameText = d.text_version === CONSENT_VERSION;
+        fill(panel,
+          el('dl', { class: 'info' }, [
+            ['対象者', d.subject_name + (d.signer_name && d.signer_name !== d.subject_name ? '（署名：' + d.signer_name + '）' : '')],
+            ['事業所', d.office_name], ['同意した日時', d.signed_at], ['同意を取った人', d.taken_by_name],
+            ['録音', d.recording ? '録音してよい' : '録音しない'], ['AIでの整理', d.ai_ok ? 'してよい' : 'しない'],
+            ['共有範囲', d.scope_label + (d.scope_member_names.length ? '（' + d.scope_member_names.join('・') + '）' : '')],
+            ['状態', d.status_label + (d.withdrawn_at ? '（' + d.withdrawn_at + '）' : '')],
+            ['同意した文の版', d.text_version || '―'],
+          ].map(([k, v]) => el('div', null, el('dt', null, k), el('dd', null, v)))),
+          d.signature ? el('div', null, el('h3', null, '署名'), el('img', { src: d.signature, alt: d.subject_name + 'さんの署名', class: 'sig-img' })) : el('p', { class: 'muted' }, '署名の画像がありません。'),
+          el('details', null, el('summary', { style: 'cursor:pointer' }, '同意いただいた説明文'),
+            sameText ? el('ul', { class: 'consent-text' }, CONSENT_TEXT.map((t) => el('li', null, t)))
+              : el('p', { class: 'muted' }, 'この同意は、いまとは別の版（' + (d.text_version || '不明') + '）の説明文でいただいたものです。')));
+        open.textContent = '閉じる';
+      } catch (e) { fill(panel, el('p', { class: 'msg err' }, e.message)); }
+      open.disabled = false;
+    });
+    const acts = [open];
+    if (c.record_id) acts.push(el('button', { type: 'button', class: 'btn small', onclick: () => go('recordDetail', { id: c.record_id }) }, '面談記録を見る'));
+    if (c.status === 'pending' && !c.expired) acts.push(el('button', { type: 'button', class: 'btn small primary', onclick: () => {
+      state.consents = [{ id: c.id, office_id: c.office_id, office_name: c.office_name, subject_name: c.subject_name, scope_label: c.scope_label, recording: c.recording, ai_ok: c.ai_ok, record_id: '' }];
+      state.recordId = null; go('recordForm', { id: null });
+    } }, 'この同意で記録を書く'));
+    return el('div', { class: 'issue' },
+      el('div', { class: 'top' }, el('strong', null, c.subject_name + ' さん'), el('span', { class: 'badge' + badgeCls(c) }, c.status_label)),
+      el('div', { class: 'muted' }, c.office_name + '　同意：' + c.signed_at + '　（' + c.taken_by_name + '）' + (c.record_held_at ? '　面談：' + c.record_held_at : '')),
+      el('div', { class: 'actions' }, acts), panel);
+  };
+  fill(list, el('p', { class: 'muted', role: 'status' }, r.items.length + '件'),
+    ...(r.items.length ? r.items.map(row) : [el('p', { class: 'muted' }, 'この条件の同意書はありません。')]));
 }
 
 // ---------- 研修記録（同意書なし。ログインした全員が見られ、教育部・管理者が書く） ----------
