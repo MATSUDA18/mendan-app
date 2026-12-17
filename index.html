@@ -279,6 +279,12 @@ html.view-mode header.top .brand::after{content:"見る用";display:inline-block
 .long-text{white-space:pre-wrap;line-height:1.8;word-break:break-word}
 .long-input{width:100%;box-sizing:border-box;font:inherit;line-height:1.7;padding:10px;border:1px solid #b9b6ad;border-radius:8px;resize:vertical;min-height:120px}
 .char-count{align-self:flex-end;font-size:13px}
+.drop-zone{border:2px dashed #9cc2a8;border-radius:14px;background:#f6fbf7;padding:22px 16px;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;cursor:copy;outline:none;transition:background .15s,border-color .15s}
+.drop-zone:focus{border-color:#2f6b64;box-shadow:0 0 0 3px rgba(47,107,100,.15)}
+.drop-zone.over{background:#e3f2e8;border-color:#2f6b64;border-style:solid}
+.drop-zone .drop-icon{font-size:26px;color:#2f6b64;line-height:1}
+.drop-zone .muted{font-size:13px;max-width:520px}
+@media (hover:none) and (max-width:700px){.drop-zone{display:none}}
 .consent-panel:empty{display:none}
 .consent-panel{margin-top:10px;padding-top:10px;border-top:1px dashed #dcd9d0;display:flex;flex-direction:column;gap:10px}
 .sig-img{max-width:100%;width:420px;background:#fff;border:1px solid #dcd9d0;border-radius:8px;display:block}

@@ -2909,25 +2909,70 @@ async function renderTrainingForm() {
 
   // 資料（保存と同時に送る）
   const queue = [];
+  const existing = t ? t.files : [];
   const qList = el('div', { class: 'list' });
   const fileInput = el('input', { type: 'file', multiple: true, accept: TRAINING_ACCEPT, class: 'file-input' });
   const fileMsg = el('p', { class: 'msg', role: 'status' });
   const drawQueue = () => fill(qList, queue.map((f, i) => el('div', { class: 'file-line' }, fileBadge(f.name), el('span', { class: 'file-name' }, f.name), el('span', { class: 'muted' }, fileSize(f.size)),
     el('button', { type: 'button', class: 'btn small', onclick: () => { queue.splice(i, 1); drawQueue(); } }, '外す'))));
-  fileInput.addEventListener('change', () => {
+  // 選んだ・落とした・貼り付けたファイルを、送る予定の一覧に足す
+  const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
+  const addFiles = (files, pasted) => {
     const bad = [];
-    for (const f of fileInput.files) {
-      const ext = (f.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
-      if (!TRAINING_EXTS.includes(ext)) bad.push(f.name + '（この種類は添付できません）');
+    let n = 0;
+    for (let f of files) {
+      let ext = (f.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+      // 貼り付けたスクリーンショットなどは名前がないので、日時で名前を付ける
+      if ((pasted || !ext) && MIME_EXT[f.type]) {
+        const d = new Date(); const p2 = (x) => String(x).padStart(2, '0');
+        const base = pasted ? 'スクリーンショット' : (f.name || '画像');
+        ext = MIME_EXT[f.type];
+        f = new File([f], base + '_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + (n ? '_' + n : '') + '.' + ext, { type: f.type });
+      }
+      if (!TRAINING_EXTS.includes(ext)) bad.push((f.name || '名前のないファイル') + '（この種類は添付できません）');
       else if (f.size > TRAINING_FILE_MAX) bad.push(f.name + '（10MBを超えています）');
-      else queue.push(f);
+      else if (queue.length + existing.length >= 30) bad.push(f.name + '（1件に30ファイルまでです）');
+      else { queue.push(f); n++; }
     }
-    fileInput.value = '';
-    fileMsg.textContent = bad.length ? '添付できないもの：' + bad.join('、') : '';
+    fileMsg.textContent = (n ? n + 'ファイルを追加しました。' : '') + (bad.length ? '添付できないもの：' + bad.join('、') : '');
     fileMsg.classList.toggle('err', bad.length > 0);
     drawQueue();
+  };
+  fileInput.addEventListener('change', () => { addFiles([...fileInput.files]); fileInput.value = ''; });
+  // パソコン：ファイルをこの枠にドラッグ＆ドロップ
+  const dropZone = el('div', { class: 'drop-zone', tabindex: '0', 'aria-label': '資料をここにドラッグ＆ドロップ' },
+    el('div', { class: 'drop-icon', 'aria-hidden': 'true' }, '⬇'),
+    el('div', null, el('strong', null, 'ここに資料をドラッグ＆ドロップ')),
+    el('div', { class: 'muted' }, 'Word・PDF・パワーポイント・Excel・写真・画像。画面のスクリーンショットは、この枠を押してから貼り付け（Ctrl＋V／⌘＋V）でも入ります。'));
+  let depth = 0;
+  dropZone.addEventListener('dragenter', (ev) => { ev.preventDefault(); depth++; dropZone.classList.add('over'); });
+  dropZone.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
+  dropZone.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) dropZone.classList.remove('over'); });
+  dropZone.addEventListener('drop', (ev) => {
+    ev.preventDefault(); depth = 0; dropZone.classList.remove('over');
+    const files = [...(ev.dataTransfer && ev.dataTransfer.files || [])];
+    if (files.length) addFiles(files);
+    else { fileMsg.textContent = 'ファイルとして読み取れませんでした。いったんパソコンに保存してから入れてください。'; fileMsg.classList.add('err'); }
   });
-  const existing = t ? t.files : [];
+  dropZone.addEventListener('click', () => dropZone.focus());
+  // スクリーンショットの貼り付け（文章の欄に貼るときは、ふつうの貼り付けのまま）
+  const onPaste = (ev) => {
+    if (!view.contains(dropZone)) { document.removeEventListener('paste', onPaste); return; }
+    const tgt = ev.target;
+    if (tgt && tgt !== dropZone && (tgt.tagName === 'TEXTAREA' || (tgt.tagName === 'INPUT' && tgt.type !== 'file'))) return;
+    const files = [...(ev.clipboardData && ev.clipboardData.files || [])];
+    if (!files.length) return;
+    ev.preventDefault();
+    addFiles(files, true);
+  };
+  document.addEventListener('paste', onPaste);
+  // 枠の外に落としても、ブラウザがファイルを開いてしまわないように
+  const guard = (ev) => {
+    if (!view.contains(dropZone)) { window.removeEventListener('dragover', guard); window.removeEventListener('drop', guard); return; }
+    if (ev.dataTransfer && [...ev.dataTransfer.types].includes('Files') && !dropZone.contains(ev.target)) { ev.preventDefault(); if (ev.type === 'drop') { fileMsg.textContent = '資料は点線の枠の中に落としてください。'; fileMsg.classList.add('err'); } }
+  };
+  window.addEventListener('dragover', guard);
+  window.addEventListener('drop', guard);
 
   const msg = el('p', { class: 'msg', role: 'status' });
   const save = el('button', { type: 'button', class: 'btn primary' }, t ? '変更を保存' : 'この内容で保存');
@@ -3028,6 +3073,7 @@ async function renderTrainingForm() {
     el('div', { class: 'card' }, el('h2', null, '資料の添付'),
       el('p', { class: 'muted' }, 'パワーポイント・PDF・Word・Excel・画像（jpg・png など）を添付できます。1ファイル10MBまで、1件に30ファイルまで。「保存」を押すと送られます。'),
       existing.length ? el('div', null, el('h3', null, 'すでに添付している資料'), el('div', { class: 'list' }, existing.map((x) => el('div', { class: 'file-line' }, fileBadge(x.name), el('span', { class: 'file-name' }, x.name), el('span', { class: 'muted' }, fileSize(x.size)))))) : null,
+      dropZone,
       el('label', { class: 'btn file-pick' }, '資料を選ぶ', fileInput), fileMsg, qList),
     el('div', { class: 'actions' }, save), msg);
 }
