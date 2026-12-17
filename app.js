@@ -1833,7 +1833,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第17段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第18段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2680,14 +2680,19 @@ async function renderTrainingDetail() {
       el('div', { class: 'top' }, el('h1', { style: 'margin:0' }, t.training_kind), el('span', { class: 'badge train' }, '研修')),
       el('dl', { class: 'info' },
         [['実施日時', t.held_at.slice(0, 10) + (timeRange(t) ? '　' + timeRange(t) : '')], ['場所', placeText(t)], ['担当', t.staff_names.join('・') || '未定'],
-          ['参加者', t.participants.length + '名' + (() => { const l = t.participants.filter((p) => p.attend === '途中参加').length, o = t.participants.filter((p) => p.attend === '途中退出').length; return (l ? '（途中参加 ' + l + '名）' : '') + (o ? '（途中退出 ' + o + '名）' : ''); })()], ['記録した人', t.created_by_name + '（最終更新 ' + t.updated_at + '）']]
+          ['参加者', t.participants.length + '名' + (() => { const z = t.participants.filter((p) => p.mode === 'Zoom').length, l = t.participants.filter((p) => p.attend === '途中参加').length, o = t.participants.filter((p) => p.attend === '途中退出').length; return (z ? '（Zoom ' + z + '名）' : '') + (l ? '（途中参加 ' + l + '名）' : '') + (o ? '（途中退出 ' + o + '名）' : ''); })()],
+          ['次回の予定', t.next_date ? t.next_date.replace(/-/g, '/') + (t.next_time ? ' ' + t.next_time : '') + '　' + (t.next_office_name || t.next_place) : 'なし'], ['記録した人', t.created_by_name + '（最終更新 ' + t.updated_at + '）']]
           .map(([k, v]) => el('div', null, el('dt', null, k), el('dd', null, v))))),
+    t.next_date ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn small', onclick: () => {
+      state.calMonth = { y: +t.next_date.slice(0, 4), m: +t.next_date.slice(5, 7) - 1 }; state.calDay = t.next_date; go('schedule');
+    } }, '次回の予定をカレンダーで見る')) : null,
     el('div', { class: 'card' }, el('h2', null, '研修の内容'), el('div', { class: 'long-text' }, t.content)),
     t.notes ? el('div', { class: 'card' }, el('h2', null, '所感・次回に向けて'), el('div', { class: 'long-text' }, t.notes)) : null,
     el('div', { class: 'card' }, el('h2', null, '参加者（' + t.participants.length + '名）'),
       t.participants.length ? Object.entries(byOffice).map(([k, ps]) => el('div', { class: 'part-group' },
         el('h3', null, k + '（' + ps.length + '名）'),
         el('ul', { class: 'part-list' }, ps.map((p) => el('li', null, p.name, p.job ? el('span', { class: 'muted' }, '（' + p.job + '）') : null,
+          p.mode === 'Zoom' ? el('span', { class: 'badge zoom' }, 'Zoom') : null,
           p.attend ? el('span', { class: 'badge ' + (p.attend === '途中参加' ? 'late' : 'left') }, p.attend + (p.attend_time ? ' ' + p.attend_time : '')) : null)))))
         : el('p', { class: 'muted' }, '参加者の登録はありません。')),
     el('div', { class: 'card' }, el('h2', null, '資料（' + t.files.length + '）'),
@@ -2733,7 +2738,8 @@ async function renderTrainingForm() {
     const rows = [...partBox.children].filter((r) => r.querySelector('.p-name').value.trim());
     const late = rows.filter((r) => r.querySelector('.p-attend').value === '途中参加').length;
     const left = rows.filter((r) => r.querySelector('.p-attend').value === '途中退出').length;
-    partCount.textContent = rows.length + '名' + (late ? '（途中参加 ' + late + '名）' : '') + (left ? '（途中退出 ' + left + '名）' : '');
+    const zoom = rows.filter((r) => r.querySelector('.p-mode').value === 'Zoom').length;
+    partCount.textContent = rows.length + '名' + (zoom ? '（Zoom ' + zoom + '名）' : '') + (late ? '（途中参加 ' + late + '名）' : '') + (left ? '（途中退出 ' + left + '名）' : '');
   };
   const ATTEND = ['最初から', '途中参加', '途中退出'];
   const addPart = (p, focus) => {
@@ -2741,13 +2747,16 @@ async function renderTrainingForm() {
     nm.addEventListener('input', countParts);
     const att = el('select', { class: 'p-attend', 'aria-label': '参加の仕方' }, ATTEND.map((a) => el('option', { value: a, selected: a === ((p && p.attend) || '最初から') }, a)));
     const at = el('input', { class: 'p-time', type: 'time', value: (p && p.attend_time) || '', 'aria-label': '途中参加・途中退出の時刻' });
-    const syncAtt = () => { at.hidden = att.value === '最初から'; row.classList.toggle('late', att.value !== '最初から'); countParts(); };
+    const md = el('select', { class: 'p-mode', 'aria-label': '参加方法' }, ['会場', 'Zoom'].map((m) => el('option', { value: m, selected: m === ((p && p.mode) || '会場') }, m)));
+    md.addEventListener('change', () => { row.classList.toggle('zoom', md.value === 'Zoom'); countParts(); });
+    const syncAtt = () => { at.classList.toggle('off', att.value === '最初から'); row.classList.toggle('late', att.value !== '最初から'); countParts(); };
     att.addEventListener('change', syncAtt);
     const row = el('div', { class: 'part-row' }, nm,
       el('select', { class: 'p-office', 'aria-label': '事業所' }, officeOpts((p && p.office_id) || '')),
       el('select', { class: 'p-job', 'aria-label': '職種' }, jobOpts((p && p.job) || '')),
-      att, at,
+      md, att, at,
       el('button', { type: 'button', class: 'btn small', 'aria-label': 'この行を消す', onclick: () => { row.remove(); countParts(); } }, '×'));
+    row.classList.toggle('zoom', md.value === 'Zoom');
     partBox.append(row);
     syncAtt();
     if (focus) nm.focus();
@@ -2757,11 +2766,12 @@ async function renderTrainingForm() {
   const bulk = el('textarea', { rows: '4', placeholder: '例：\n山田 花子\n佐藤 一郎、鈴木 二郎' });
   const bulkOffice = el('select', { 'aria-label': 'まとめて追加する方の事業所' }, officeOpts(''));
   const bulkAttend = el('select', { 'aria-label': 'まとめて追加する方の参加の仕方' }, ['最初から', '途中参加', '途中退出'].map((a) => el('option', { value: a }, a)));
+  const bulkMode = el('select', { 'aria-label': 'まとめて追加する方の参加方法' }, ['会場', 'Zoom'].map((m) => el('option', { value: m }, m)));
   const addBulk = el('button', { type: 'button', class: 'btn small' }, 'この名前をまとめて追加');
   addBulk.addEventListener('click', () => {
     const names = bulk.value.split(/[\n、,，\t]+/).map((n) => n.trim().replace(/\s*さん$/, '')).filter(Boolean);
     for (const r of [...partBox.children]) if (!r.querySelector('.p-name').value.trim()) r.remove();
-    names.forEach((n) => addPart({ name: n, office_id: bulkOffice.value, attend: bulkAttend.value }));
+    names.forEach((n) => addPart({ name: n, office_id: bulkOffice.value, attend: bulkAttend.value, mode: bulkMode.value }));
     bulk.value = '';
   });
 
@@ -2785,6 +2795,17 @@ async function renderTrainingForm() {
     } catch (e) { copyMsg.textContent = e.message; copyMsg.classList.add('err'); }
     copyBtn.disabled = false;
   });
+  // 次回の予定（保存するとカレンダーに研修の予定として入る）
+  const nextDate = el('input', { type: 'date', value: (t && t.next_date) || '' });
+  const nextTime = el('input', { type: 'time', value: (t && t.next_time) || '' });
+  const nextOffice = el('select', null, el('option', { value: '' }, '事業所以外（下に場所を書く）'),
+    offices.map((o) => el('option', { value: o.id, selected: t ? o.id === t.next_office_id : o.id === pre.office_id }, o.name)));
+  const nextPlace = el('input', { value: (t && t.next_place) || (!t && pre.place) || '', maxlength: '100', autocomplete: 'off', placeholder: '例：本部 会議室' });
+  const nextPlaceField = field('次回のそのほかの場所', nextPlace);
+  const nextDetail = el('div', null, el('div', { class: 'grid' }, field('次回の時刻', nextTime), field('次回の場所（事業所）', nextOffice)), nextPlaceField);
+  const syncNext = () => { nextDetail.hidden = !nextDate.value; nextPlaceField.hidden = !!nextOffice.value; };
+  nextDate.addEventListener('change', syncNext); nextDate.addEventListener('input', syncNext); nextOffice.addEventListener('change', syncNext);
+  if (!t) office.addEventListener('change', () => { if (!nextDate.value) nextOffice.value = office.value; });
   const content = el('textarea', { rows: '16', class: 'long-input', maxlength: '30000' }, (t && t.content) || '');
   const notes = el('textarea', { rows: '6', class: 'long-input', maxlength: '10000' }, (t && t.notes) || '');
   const counter = (ta, max) => { const c = el('span', { class: 'muted char-count' }); const u = () => { c.textContent = ta.value.length + ' / ' + max + '文字'; }; ta.addEventListener('input', u); u(); return c; };
@@ -2815,14 +2836,16 @@ async function renderTrainingForm() {
   const save = el('button', { type: 'button', class: 'btn primary' }, t ? '変更を保存' : 'この内容で保存');
   save.addEventListener('click', async () => {
     const participants = [...partBox.children].map((r) => ({ name: r.querySelector('.p-name').value.trim(), office_id: r.querySelector('.p-office').value, job: r.querySelector('.p-job').value,
-      attend: r.querySelector('.p-attend').value, attend_time: r.querySelector('.p-time').value })).filter((p) => p.name);
+      attend: r.querySelector('.p-attend').value, attend_time: r.querySelector('.p-time').value, mode: r.querySelector('.p-mode').value })).filter((p) => p.name);
     save.disabled = true; msg.classList.remove('err'); msg.textContent = '保存しています…';
     let id;
     try {
       id = (await api('saveTraining', { training: {
         id: t ? t.id : '', held_at: date.value + (start.value ? 'T' + start.value : ''), end_time: end.value, training_kind: kind.value,
         office_id: office.value, place: office.value ? '' : place.value, staff: staffBoxes.filter((b) => b.checked).map((b) => b.value),
-        participants, content: content.value, notes: notes.value, schedule_id: (!t && pre.schedule_id) || '' } })).id;
+        participants, content: content.value, notes: notes.value, schedule_id: (!t && pre.schedule_id) || '',
+        next_date: nextDate.value, next_time: nextDate.value ? nextTime.value : '', next_office_id: nextDate.value ? nextOffice.value : '',
+        next_place: nextDate.value && !nextOffice.value ? nextPlace.value : '' } })).id;
     } catch (e) { msg.textContent = e.message; msg.classList.add('err'); save.disabled = false; saveFailed(e); return; }
     // 資料を1つずつ送る
     const failed = [];
@@ -2843,13 +2866,15 @@ async function renderTrainingForm() {
     go('trainingDetail', { tid: id });
   });
   syncPlace();
+  syncNext();
   // ---- 端末の控え ----
   const dkey = formKey('trainingForm');
   const snapshot = () => ({
     email: state.user.email, at: Date.now(), date: date.value, start: start.value, end: end.value, kind: kind.value, office: office.value, place: place.value,
     staff: staffBoxes.filter((b) => b.checked).map((b) => b.value), content: content.value, notes: notes.value,
     participants: [...partBox.children].map((r) => ({ name: r.querySelector('.p-name').value, office_id: r.querySelector('.p-office').value, job: r.querySelector('.p-job').value,
-      attend: r.querySelector('.p-attend').value, attend_time: r.querySelector('.p-time').value })).filter((p) => p.name.trim()),
+      attend: r.querySelector('.p-attend').value, attend_time: r.querySelector('.p-time').value, mode: r.querySelector('.p-mode').value })).filter((p) => p.name.trim()),
+    next_date: nextDate.value, next_time: nextTime.value, next_office: nextOffice.value, next_place: nextPlace.value,
   });
   let timer = 0;
   const keep = () => { clearTimeout(timer); timer = setTimeout(() => { if (view.contains(content)) trDraftPut(dkey, snapshot()); }, 800); };
@@ -2859,6 +2884,7 @@ async function renderTrainingForm() {
     kind.value = d.kind || ''; office.value = d.office || ''; place.value = d.place || ''; syncPlace();
     staffBoxes.forEach((b) => { b.checked = (d.staff || []).includes(b.value); });
     content.value = d.content || ''; notes.value = d.notes || '';
+    nextDate.value = d.next_date || ''; nextTime.value = d.next_time || ''; nextOffice.value = d.next_office || ''; nextPlace.value = d.next_place || ''; syncNext();
     content.dispatchEvent(new Event('input')); notes.dispatchEvent(new Event('input'));
     partBox.replaceChildren();
     (d.participants || []).forEach((p) => addPart(p));
@@ -2896,9 +2922,12 @@ async function renderTrainingForm() {
       el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn small', onclick: () => addPart(null, true) }, '＋ 参加者を1人追加'), copyBtn),
       copyMsg,
       el('details', null, el('summary', { style: 'cursor:pointer' }, '名前をまとめて貼り付けて追加する'),
-        el('div', { class: 'field' }, bulk), el('div', { class: 'grid' }, field('この方たちの事業所', bulkOffice), field('参加の仕方', bulkAttend)), el('div', { class: 'actions' }, addBulk))),
+        el('div', { class: 'field' }, bulk), el('div', { class: 'grid' }, field('この方たちの事業所', bulkOffice), field('参加方法', bulkMode), field('参加の仕方', bulkAttend)), el('div', { class: 'actions' }, addBulk))),
     el('div', { class: 'card' }, el('h2', null, '研修の内容'), content, counter(content, 30000)),
     el('div', { class: 'card' }, el('h2', null, '所感・次回に向けて'), notes, counter(notes, 10000)),
+    el('div', { class: 'card' }, el('h2', null, '次回の予定'),
+      el('p', { class: 'muted' }, '日付を入れて保存すると、カレンダーに「研修」の予定として入ります（担当は上で選んだ教育部）。日付を消して保存すると、カレンダーの予定も消えます。'),
+      el('div', { class: 'grid' }, field('次回の日付', nextDate)), nextDetail),
     el('div', { class: 'card' }, el('h2', null, '資料の添付'),
       el('p', { class: 'muted' }, 'パワーポイント・PDF・Word・Excel・画像（jpg・png など）を添付できます。1ファイル10MBまで、1件に30ファイルまで。「保存」を押すと送られます。'),
       existing.length ? el('div', null, el('h3', null, 'すでに添付している資料'), el('div', { class: 'list' }, existing.map((x) => el('div', { class: 'file-line' }, fileBadge(x.name), el('span', { class: 'file-name' }, x.name), el('span', { class: 'muted' }, fileSize(x.size)))))) : null,
