@@ -180,7 +180,7 @@ section[data-screen="login"] > .wrap > .muted{color:#1f2a28;background:rgba(255,
 .cal-d.today{border:2px solid var(--brand)}
 .cal-num{font-size:14px;font-weight:700}
 .cal-item{font-size:12px;line-height:1.35;background:var(--brand-soft);color:var(--brand-dark);border-radius:4px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cal-item.done{background:#ececec;color:#555;text-decoration:line-through}
+.cal-item.done{background:#f0f0ee;color:#4d5a55}
 .cal-item.next{background:#fbe3d6;color:#7a2e12}
 .cal-more{font-size:11px;color:var(--muted)}
 .cal-dot{display:none}
@@ -279,6 +279,15 @@ html.view-mode header.top .brand::after{content:"見る用";display:inline-block
 .long-text{white-space:pre-wrap;line-height:1.8;word-break:break-word}
 .long-input{width:100%;box-sizing:border-box;font:inherit;line-height:1.7;padding:10px;border:1px solid #b9b6ad;border-radius:8px;resize:vertical;min-height:120px}
 .char-count{align-self:flex-end;font-size:13px}
+.cal-item.rec-mark{background:#e6f4ea;color:#1e6b34;border-color:#b9dfc4;font-weight:700}
+.badge.done-rec{background:#e6f4ea;color:#1e6b34}
+.cal-dot.rec-dot{right:auto;left:4px;background:#2e8b57}
+.search-card{gap:10px}
+.quick-row{display:flex;gap:8px;align-items:stretch}
+.quick-row input{flex:1 1 auto;min-width:0}
+.quick-row .btn{flex:0 0 auto;white-space:nowrap;padding-left:18px;padding-right:18px}
+.search-card details.more summary{cursor:pointer;font-weight:700;color:#2f6b64;padding:4px 0}
+.search-card details.more[open]{display:flex;flex-direction:column;gap:12px}
 .drop-zone{border:2px dashed #9cc2a8;border-radius:14px;background:#f6fbf7;padding:22px 16px;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;cursor:copy;outline:none;transition:background .15s,border-color .15s}
 .drop-zone:focus{border-color:#2f6b64;box-shadow:0 0 0 3px rgba(47,107,100,.15)}
 .drop-zone.over{background:#e3f2e8;border-color:#2f6b64;border-style:solid}
