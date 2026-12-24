@@ -28,18 +28,35 @@ function dropToken() { try { localStorage.removeItem(TOKEN_KEY); sessionStorage.
 const JOBS = ['管理者', 'サービス管理責任者', '看護師', '世話人', '支援員', 'ドライバー'];
 const KINDS = ['フォローアップ面談', '新入職員面談', '役職者面談'];
 const SCOPES = [
-  ['tantou', '担当者だけ', '面談した担当者と管理者のみ'],
-  ['kyoiku', '教育部だけ', '教育部の全員'],
-  ['riji', '理事だけ', '理事の全員'],
-  ['tokatsu', '統括だけ', '統括の全員'],
+  ['tantou', '担当者だけ', '面談した担当者と管理者のみ（ほかとは一緒に選べません）'],
+  ['kyoiku', '教育部', '教育部の全員'],
+  ['riji', '理事', '理事の全員'],
+  ['tokatsu', '統括', '統括の全員'],
   ['all', '共有メンバー全員', 'このアプリの利用者全員'],
-  ['custom', '選んだ人だけ', '下で選んだ人のみ'],
+  ['custom', '選んだ人', '下で選んだ人'],
 ];
+// 共有範囲は複数選べる（「kyoiku,riji」のように並べて送る）。「担当者だけ」「共有メンバー全員」はそれだけで選ぶ
+const scopeHas = (scope, key) => String(scope || '').split(',').includes(key);
+function scopeCheckboxes(name, initial, onChange) {
+  const box = el('div', { class: 'choices' }, SCOPES.map(([k, label, note]) => el('label', { class: 'choice' + (scopeHas(initial, k) ? ' on' : '') },
+    el('input', { type: 'checkbox', name, value: k, checked: scopeHas(initial, k) }), el('span', null, el('strong', null, label), el('br'), el('span', { class: 'muted' }, note)))));
+  box.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (t && t.checked) {
+      const alone = t.value === 'tantou' || t.value === 'all';
+      for (const x of box.querySelectorAll('input')) if (x !== t && (alone || x.value === 'tantou' || x.value === 'all')) x.checked = false;
+    }
+    for (const l of box.querySelectorAll('.choice')) l.classList.toggle('on', l.querySelector('input').checked);
+    if (onChange) onChange();
+  });
+  box.value = () => [...box.querySelectorAll('input:checked')].map((x) => x.value).join(',');
+  return box;
+}
 const WRITER_ROLES = ['admin', 'kyoiku'];
 const ISSUE_STATUSES = ['継続して面談を実施', 'その他の助言・対応が必要', '解決済み'];
 
 // 同意画面の説明文（案）。文面を変えたら CONSENT_VERSION も変える（どの文面で同意したかを記録するため）
-const CONSENT_VERSION = 'draft-2026-12-16-2';
+const CONSENT_VERSION = 'draft-2026-12-24';
 const CONSENT_IS_DRAFT = true;
 const CONSENT_TEXT = [
   'この面談は、働きやすい職場づくりと、困りごとの早い解決のために行います。',
@@ -573,7 +590,7 @@ async function renderRecordDetail() {
   }
   const cleanup = state.afterSave ? el('div', { class: 'notice' }, el('strong', null, '保存しました。'), 'スマホの録音ファイルと、AIとの会話を削除してください。') : null;
   state.afterSave = false;
-  const scopeText = r.scope === 'custom' ? '選んだ人だけ（' + r.scope_member_names.join('、') + '）' : r.scope_label;
+  const scopeText = scopeHas(r.scope, 'custom') ? r.scope_label + '（' + r.scope_member_names.join('、') + '）' : r.scope_label;
   const del = r.can_delete ? el('button', { type: 'button', class: 'btn danger' }, 'この記録を削除') : null;
   if (del) del.addEventListener('click', async () => {
     if (!window.confirm('この記録を削除しますか？一覧や検索に表示されなくなります。')) return;
@@ -914,7 +931,7 @@ async function renderRecordForm() {
   const noAi = parts.some((p) => p.consent && p.consent.ai_ok === false);
 
   // 共有範囲（古い記録だけ選べる）
-  const memberBox = el('div', { class: 'member-grid', hidden: rec.scope !== 'custom' });
+  const memberBox = el('div', { class: 'member-grid', hidden: !scopeHas(rec.scope, 'custom') });
   function drawMembers() {
     const officeId = $('fOffice') ? $('fOffice').value : rec.office_id;
     const checked = new Set([...memberBox.querySelectorAll('input:checked')].map((x) => x.value).concat(memberBox.dataset.init ? [] : (rec.scope_members || [])));
@@ -924,15 +941,7 @@ async function renderRecordForm() {
       el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'member', value: m.email, checked: checked.has(m.email) }), m.name + '（' + m.roleLabel + '）'))
       : [el('p', { class: 'muted' }, officeId ? 'この事業所を見られる人がいません。' : '先に事業所を選んでください。')]));
   }
-  const scopeChoices = el('div', { class: 'choices' }, SCOPES.map(([key, label, note]) => {
-    const input = el('input', { type: 'radio', name: 'scope', value: key, checked: rec.scope === key });
-    return el('label', { class: 'choice' + (rec.scope === key ? ' on' : '') }, input, el('span', null, el('strong', null, label), el('br'), el('span', { class: 'muted' }, note)));
-  }));
-  scopeChoices.addEventListener('change', () => {
-    const v = (scopeChoices.querySelector('input:checked') || {}).value;
-    for (const l of scopeChoices.querySelectorAll('.choice')) l.classList.toggle('on', l.querySelector('input').checked);
-    memberBox.hidden = v !== 'custom';
-  });
+  const scopeChoices = scopeCheckboxes('scope', rec.scope, () => { memberBox.hidden = !scopeHas(scopeChoices.value(), 'custom'); });
 
   // 面談時間：よく使う時間はボタン1回、それ以外は「その他」で分数を入力
   const PRESETS = [15, 30, 45, 60, 90];
@@ -1110,7 +1119,7 @@ async function renderRecordForm() {
     };
     if (legacy) {
       data.office_id = $('fOffice').value; data.subject_name = $('fName').value.trim();
-      data.scope = (form.querySelector('input[name=scope]:checked') || {}).value || '';
+      data.scope = scopeChoices.value();
       data.scope_members = [...form.querySelectorAll('input[name=member]:checked')].map((x) => x.value);
     }
     const btn = ev.submitter || form.querySelector('[type=submit]');
@@ -1151,7 +1160,7 @@ function participantsBox(r) {
       const st = c.status === 'withdrawn' ? '取り消し済み（' + c.withdrawn_at + '）' : '署名済み';
       card.append(el('div', null, '同意：' + st + '　' + c.signed_at + '　（取得：' + c.taken_by_name + '）'),
         el('div', null, '録音：' + (c.recording ? 'してよい' : 'しない') + '　／　AIでの整理：' + (c.ai_ok ? 'してよい' : 'しない') +
-          '　／　見てよい人：' + (p.scope === 'custom' ? '選んだ人だけ（' + p.member_names.join('、') + '）' : p.scope_label)));
+          '　／　見てよい人：' + (scopeHas(p.scope, 'custom') ? p.scope_label + '（' + p.member_names.join('、') + '）' : p.scope_label)));
       if (c.signature) card.append(el('img', { src: c.signature, alt: p.name + 'さんの署名', style: 'max-width:260px;width:100%;background:#fff;border:1px solid #dedcd5;border-radius:8px' }));
     } else {
       card.append(el('div', { class: 'muted' }, '同意の記録はありません（同意画面ができる前に登録した記録です）。'));
@@ -1253,14 +1262,13 @@ async function renderConsent() {
     el('input', { type: 'radio', name: nm, value }), el('span', null, el('strong', null, label), note ? el('br') : null, note ? el('span', { class: 'muted' }, note) : null));
   const recBox = el('div', { class: 'choices' }, radio('cRec', 'yes', '録音してよい'), radio('cRec', 'no', '録音しないでほしい', '担当者が手で記録します'));
   const aiBox = el('div', { class: 'choices' }, radio('cAi', 'yes', 'AIで整理してよい'), radio('cAi', 'no', 'AIは使わないでほしい'));
-  const scopeBox = el('div', { class: 'choices' }, SCOPES.map(([k, label, note]) => radio('cScope', k, label, k === 'tantou' ? '面談した担当者と管理者だけ' : note)));
+  const scopeBox = scopeCheckboxes('cScope', '', () => { memberBox.hidden = !scopeHas(scopeBox.value(), 'custom'); });
   const people = members.filter((m) => m.email !== state.user.email && (m.allOffices || m.offices.includes(d.office_id)));
   const memberBox = el('div', { class: 'member-grid', hidden: true }, people.length ? people.map((m) =>
     el('label', { class: 'choice' }, el('input', { type: 'checkbox', name: 'cMember', value: m.email }), m.name + '（' + m.roleLabel + '）'))
     : [el('p', { class: 'muted' }, 'この事業所を見られる人がいません。')]);
-  for (const box of [recBox, aiBox, scopeBox]) box.addEventListener('change', () => {
+  for (const box of [recBox, aiBox]) box.addEventListener('change', () => {
     for (const l of box.querySelectorAll('.choice')) l.classList.toggle('on', l.querySelector('input').checked);
-    if (box === scopeBox) memberBox.hidden = (scopeBox.querySelector('input:checked') || {}).value !== 'custom';
   });
 
   // 署名欄（指で書く）
@@ -1300,8 +1308,8 @@ async function renderConsent() {
   submit.addEventListener('click', async () => {
     const recV = (recBox.querySelector('input:checked') || {}).value;
     const aiV = (aiBox.querySelector('input:checked') || {}).value;
-    const scope = (scopeBox.querySelector('input:checked') || {}).value;
-    const err = !recV ? '録音について選んでください。' : !aiV ? 'AIでの整理について選んでください。' : !scope ? '記録を見てよい人を選んでください。'
+    const scope = scopeBox.value();
+    const err = !recV ? '録音について選んでください。' : !aiV ? 'AIでの整理について選んでください。' : !scope ? '記録を見てよい人を選んでください。' : scopeHas(scope, 'custom') && !memberBox.querySelector('input:checked') ? '「選んだ人」の場合は、見てよい人を下で1人以上選んでください。'
       : !nameInput.value.trim() ? 'お名前を入力してください。' : !drawn ? '署名欄に、指でお名前を書いてください。' : '';
     if (err) { msg.textContent = err; msg.classList.add('err'); return; }
     const sig = signatureData();
@@ -1335,7 +1343,7 @@ async function renderConsent() {
     section('1　ご説明', el('ul', { class: 'steps' }, CONSENT_TEXT.concat(d.names.length > 1 ? [CONSENT_GROUP_TEXT] : []).map((t) => el('li', null, t)))),
     section('2　録音について', recBox, d.names.length > 1 ? el('p', { class: 'muted' }, '同時面談では、お一人でも「録音しない」を選んだ場合は録音しません。') : null),
     section('3　AIでの整理について', aiBox, d.names.length > 1 ? el('p', { class: 'muted' }, '同時面談では、お一人でも「使わない」を選んだ場合はAIを使いません。') : null),
-    section('4　記録を見てよい人', scopeBox, memberBox,
+    section('4　記録を見てよい人', el('p', { style: 'margin:0;font-weight:600' }, 'いくつでも選べます（例：教育部と理事）。選んだ人のどなたも見られます。'), scopeBox, memberBox,
       el('p', { class: 'muted' }, 'どれを選んでも、面談の担当者とアプリの管理者は見ることができます。')),
     section('5　署名', field('お名前', nameInput), el('div', { style: 'font-size:14px;font-weight:600' }, '下の枠に、指でお名前を書いてください'),
       canvas, el('div', { class: 'actions' }, clearBtn)),
@@ -1907,7 +1915,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第21段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第22段階に更新してください。'));
     return;
   }
   const t = r.total;
