@@ -1157,9 +1157,9 @@ function participantsBox(r) {
       card.append(el('div', { class: 'muted' }, '同意の記録はありません（同意画面ができる前に登録した記録です）。'));
     }
     if (p.overall || p.feelings.length || p.note) {
-      card.append(el('div', { style: 'margin-top:4px' }, el('strong', null, '面談者の感触：'), p.overall ? el('span', { class: 'badge' + (p.overall === '気になる' ? ' warn' : '') }, p.overall) : null),
+      card.append(...[el('div', { style: 'margin-top:4px' }, el('strong', null, '面談者の感触：'), p.overall ? el('span', { class: 'badge' + (p.overall === '気になる' ? ' warn' : '') }, p.overall) : null),
         p.feelings.length ? el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, p.feelings.map((f) => el('span', { class: 'badge' }, f))) : null,
-        p.note ? el('div', { class: 'content', style: 'font-size:15px' }, p.note) : null);
+        p.note ? el('div', { class: 'content', style: 'font-size:15px' }, p.note) : null].filter(Boolean));   // null をそのまま渡すと「null」と表示されるため
     }
     if (r.can_edit) {
       const again = el('button', { type: 'button', class: 'btn small', onclick: () => startReconsent(r, p) }, c ? '同意を取り直す' : '同意を取る');
@@ -1444,6 +1444,7 @@ function parseRequest(text, offices, today, skipNames) {
     while ((m = re.exec(line))) {
       // 名前の前についた「〇日」「2時半に」「職員の」などを取り除く（助詞のあとに漢字・カタカナが続くところまで）
       let n = m[1].replace(/^.*[にとはがをでへやものら、。・](?=[一-龥々ァ-ヶ])/, '').replace(/^(日|月|時|分|半|曜日?|頃|ごろ)\s*/, '').replace(/^(と|や|の|は|を|に|で|、|。)+/, '').replace(/^.*(について|の件で|ですが|ので|から|まで|ます|して|ください|お願い|面談|次回|予定|今度|あと|それと|また)/, '').trim();
+      if (/^(お疲れ|おつかれ|お世話|ご苦労|お手数|ご迷惑|お客|ご家族|皆)/.test(n)) continue;   // あいさつの「お疲れ様」などは名前ではない
       if (!n || NOT_NAMES.includes(n) || (skipNames || []).some((s) => s && n.indexOf(s) === 0)) continue;
       if (!out.includes(n)) out.push(n);
     }
