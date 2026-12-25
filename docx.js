@@ -152,7 +152,7 @@
         const to = txt(n.querySelector('.a4-to'));
         const right = [...n.children[1].children].map(txt).filter(Boolean);
         if (right[0]) out.push({ t: 'right', text: right[0] });
-        out.push({ t: 'to', text: to || '　　　　　　　　　　様' });
+        out.push({ t: 'to', text: to && to !== '様' ? to : '　　　　　　　　　　　　様' });   // 宛先が空でも、手書きできる余白を残す
         for (const r of right.slice(1)) out.push({ t: 'right', text: r });
       } else if (n.tagName === 'H1') {
         out.push({ t: 'title', text: txt(n) });
