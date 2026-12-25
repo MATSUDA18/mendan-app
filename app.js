@@ -441,7 +441,6 @@ async function renderHome() {
     VIEW_MODE && canWriteRole() ? viewIconCard('home') : null,
     canWrite() ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'btn primary', onclick: () => go('consentPrep') }, '面談を始める')) : null,
     linkBox,
-    el('div', { class: 'notice' }, '試験運用中です。同意画面ができるまでは、実際の面談記録ではなく仮のデータで試してください。'),
     todo,
     el('div', { class: 'card' }, el('h2', null, '最近の面談記録'), recent,
       el('button', { type: 'button', class: 'btn', onclick: () => go('records') }, 'すべての記録を見る・検索する')),
