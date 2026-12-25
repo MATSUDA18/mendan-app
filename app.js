@@ -345,7 +345,7 @@ function go(view, opts) {
   if ((view === 'admin' || view === 'consents') && !canWrite()) view = 'home';
   if ((view === 'consentPrep' || view === 'consent') && !canWrite()) view = 'home';
   if (view === 'recordForm' && !canWrite()) view = 'records';
-  if (view === 'trainingForm' && !canWrite()) view = 'trainings';
+  if ((view === 'trainingForm' || view === 'trainingReport') && !canWrite()) view = 'trainings';
   if (opts && 'tid' in opts) state.trainingId = opts.tid;
   state.view = view;
   if (opts && 'id' in opts) state.recordId = opts.id;
@@ -355,7 +355,7 @@ function go(view, opts) {
     else b.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  $('view').classList.toggle('wide', view === 'report' || view === 'schedule' || view === 'stats');
+  $('view').classList.toggle('wide', view === 'report' || view === 'trainingReport' || view === 'schedule' || view === 'stats');
   // 書きかけがあれば、作り直さずにそのまま戻す
   const dkey = FORM_VIEWS[view] ? formKey(view) : '';
   const dr = dkey && state.drafts && state.drafts[dkey];
@@ -366,7 +366,7 @@ function go(view, opts) {
     return;
   }
   const renderers = { schedule: renderSchedule, report: renderReport, stats: renderStats, home: renderHome, consentPrep: renderConsentPrep, consent: renderConsent, passNext: renderPassNext, handback: renderHandback, issues: renderIssues, records: renderRecords, recordForm: renderRecordForm, recordDetail: renderRecordDetail, admin: renderAdmin,
-    trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail, consents: renderConsents };
+    trainings: renderTrainings, trainingForm: renderTrainingForm, trainingDetail: renderTrainingDetail, trainingReport: renderTrainingReport, consents: renderConsents };
   (renderers[view] || renderHome)();
 }
 
@@ -1834,6 +1834,9 @@ async function renderReport() {
     setTimeout(done, 1500);
   });
 
+  const wordBtn = el('button', { type: 'button', class: 'btn primary' }, 'Wordで保存');
+  wordBtn.addEventListener('click', () => saveReportWord(page, '面談報告書_' + String(r.held_at).slice(0, 10).replace(/\//g, '-') + '_' + r.subject_name, () => api('reportLog', { id: r.id, kind: 'word', to: toInput.value }), pmsg, wordBtn));
+
   // ---- LINE用の短い文章 ----
   const withFeel = el('input', { type: 'checkbox', checked: true });
   const withNote = el('input', { type: 'checkbox' });
@@ -1862,8 +1865,9 @@ async function renderReport() {
   const controls = el('div', { class: 'card' },
     el('h2', null, 'A4の報告書'),
     field('宛先', toInput),
-    el('p', { class: 'muted' }, '報告書の点線で囲まれた部分を押すと、その場で書き直せます。書き直した内容はアプリには保存されず、印刷にだけ使われます。'),
-    el('div', { class: 'actions' }, printBtn, sizeBtn), over, pmsg,
+    el('p', { class: 'muted' }, '報告書の点線で囲まれた部分を押すと、その場で書き直せます。書き直した内容はアプリには保存されず、印刷とWordにだけ使われます。'),
+    el('div', { class: 'actions' }, printBtn, wordBtn, sizeBtn), over, pmsg,
+    el('p', { class: 'muted' }, 'Wordで保存すると、パソコンでは「ダウンロード」に、iPhone・iPadでは共有メニューから「ファイルに保存」などで保存できます。'),
     el('span', { style: 'font-size:14px;font-weight:600' }, '表示の大きさ'), zoomBtns);
   const lineCard = el('div', { class: 'card' },
     el('h2', null, 'LINEで送る文章'),
@@ -1875,12 +1879,128 @@ async function renderReport() {
   fill(view,
     el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('recordDetail', { id: r.id }) }, '← 記録に戻る'),
     el('h1', null, '報告書・LINE'),
-    el('div', { class: 'notice' }, '報告書やLINEは、アプリの外に記録を出すものです。対象者が同意した範囲（' + r.scope_label + '）を超える相手に渡す場合は、事前にご本人の了承を得てください。印刷・送信・コピーは、管理者のログに残ります。'),
+    el('div', { class: 'notice' }, '報告書やLINEは、アプリの外に記録を出すものです。対象者が同意した範囲（' + r.scope_label + '）を超える相手に渡す場合は、事前にご本人の了承を得てください。印刷・Wordの保存・送信・コピーは、管理者のログに残ります。保存したWordファイルの扱い（送り先・保管・削除）にも気をつけてください。'),
     el('div', { class: 'report-layout' },
       el('div', { class: 'report-main' }, wrap),
       el('div', { class: 'report-side' }, controls, lineCard)));
   fit();
   const onResize = () => { if (state.view === 'report') fit(); else window.removeEventListener('resize', onResize); };
+  window.addEventListener('resize', onResize);
+}
+
+// 画面のA4報告書をWordファイルにして保存する（先に管理者のログに残す）
+async function saveReportWord(page, baseName, logFn, msgEl, btn) {
+  if (!window.Docx) { msgEl.textContent = 'Wordの作成機能が読み込めませんでした。画面を読み込み直してください。'; msgEl.classList.add('err'); return; }
+  btn.disabled = true;
+  msgEl.classList.remove('err'); msgEl.textContent = 'Wordファイルを作っています…';
+  try {
+    try { await logFn(); }
+    catch (e) {
+      if (/不明な操作|unknown/i.test(e.message)) throw new Error('Wordで保存するには、サーバー側（Apps Script）を第23段階に更新してください。');
+      throw e;
+    }
+    const title = (page.querySelector('h1') || {}).textContent || '報告書';
+    const blob = window.Docx.build(window.Docx.fromA4(page), { title, author: state.user.name });
+    const name = baseName.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 80) + '.docx';
+    const how = await window.Docx.save(blob, name);
+    msgEl.textContent = how === 'cancel' ? '保存をやめました。' : how === 'share' ? '「' + name + '」を作りました。保存先を選んでください。' : '「' + name + '」を保存しました（ダウンロードを確認してください）。';
+  } catch (e) { msgEl.textContent = e.message; msgEl.classList.add('err'); }
+  btn.disabled = false;
+}
+
+// ---------- 研修報告書（A4・印刷とWord） ----------
+async function renderTrainingReport() {
+  const view = $('view');
+  fill(view, el('p', { class: 'muted' }, '読み込み中…'));
+  let t;
+  try { t = (await api('getTraining', { id: state.trainingId })).training; }
+  catch (e) { fill(view, el('p', { class: 'msg err' }, e.message)); return; }
+  if (!t.can_edit) { go('trainingDetail', { tid: t.id }); return; }
+  const today = new Date();
+  const todayText = today.getFullYear() + '年' + (today.getMonth() + 1) + '月' + today.getDate() + '日';
+  const ps = t.participants;
+  const zoom = ps.filter((p) => p.mode === 'Zoom').length, late = ps.filter((p) => p.attend === '途中参加').length, left = ps.filter((p) => p.attend === '途中退出').length;
+  const toInput = el('input', { id: 'trpTo', maxlength: '60', autocomplete: 'off', placeholder: '例：理事長 様' });
+  const toLine = el('div', { class: 'a4-to a4-edit', contenteditable: 'true' }, '　　　　　　　　　　様');
+  toInput.addEventListener('input', () => { toLine.textContent = toInput.value ? toInput.value : '　　　　　　　　　　様'; });
+  const ed = (v) => el('td', { contenteditable: 'true', class: 'a4-edit' }, v);
+  const overview = el('table', { class: 'a4-table' }, el('tbody', null,
+    [['研修の種類', t.training_kind],
+      ['実施日時', t.held_at.slice(0, 10).replace(/-/g, '/') + (timeRange(t) ? '　' + timeRange(t) : '')],
+      ['場所', placeText(t)], ['担当', t.staff_names.join('・') || '―'],
+      ['参加者', ps.length + '名' + (zoom ? '（うちZoom ' + zoom + '名）' : '') + (late ? '（途中参加 ' + late + '名）' : '') + (left ? '（途中退出 ' + left + '名）' : '')],
+      ['次回の予定', t.next_date ? t.next_date.replace(/-/g, '/') + (t.next_time ? ' ' + t.next_time : '') + (t.next_office_name || t.next_place ? '　' + (t.next_office_name || t.next_place) : '') : '未定']]
+      .map(([k, v]) => el('tr', null, el('th', null, k), ed(v)))));
+  const grid = el('table', { class: 'a4-table a4-grid', 'data-widths': '5,17,24,18,11,14' },
+    el('thead', null, el('tr', null, ['No', '氏名', '事業所', '職種', '参加方法', '参加の仕方'].map((h) => el('th', null, h)))),
+    el('tbody', null, ps.length ? ps.map((p, i) => el('tr', null, el('td', null, String(i + 1)), ed(p.name), ed(p.office_name || ''), ed(p.job || ''), ed(p.mode || '会場'),
+      ed((p.attend || '最初から') + (p.attend_time ? ' ' + p.attend_time : ''))))
+      : [el('tr', null, el('td', null, '―'), ed('参加者の登録はありません'), ed(''), ed(''), ed(''), ed(''))]));
+  const page = el('div', { class: 'a4' },
+    el('div', { class: 'a4-head' },
+      el('div', null, toLine),
+      el('div', { style: 'text-align:right' }, el('div', { class: 'a4-edit', contenteditable: 'true' }, todayText),
+        el('div', { class: 'a4-edit', contenteditable: 'true' }, '特定非営利活動法人 岐阜福祉事業支援友の会'),
+        el('div', { class: 'a4-edit', contenteditable: 'true' }, '教育部　' + state.user.name))),
+    el('h1', { class: 'a4-title a4-edit', contenteditable: 'true' }, '研修報告書'),
+    overview,
+    a4Field('研修の内容', t.content, { pre: true }),
+    a4Field('所感・次回に向けて', t.notes || '', { pre: true }),
+    el('div', { class: 'a4-block' }, el('div', { class: 'a4-label' }, '参加者一覧（' + ps.length + '名）'), grid),
+    a4Field('使用した資料', t.files.length ? t.files.map((f) => '・' + f.name).join('\n') : 'なし', { pre: true }),
+    a4Field('備考', '', { pre: true }));
+  const sizer = el('div', { class: 'a4-sizer' }, page);
+  const wrap = el('div', { class: 'a4-wrap' }, sizer);
+  const over = el('p', { class: 'msg', role: 'status' });
+  let zoomV = 1;
+  const fit = () => {
+    const w = (wrap.clientWidth || 826) - 32;
+    const scale = Math.min(w >= 900 ? 1.5 : 1, w / 794) * zoomV;
+    page.style.transform = 'scale(' + scale + ')';
+    sizer.style.width = (794 * scale) + 'px';
+    const h = Math.max(1123, page.scrollHeight);
+    sizer.style.height = (h * scale) + 'px';
+    const pages = Math.max(1, Math.ceil((h - 4) / 1123));
+    over.textContent = pages > 1 ? '印刷・Wordでは、およそ' + pages + '枚になります。' : 'A4の1枚に収まっています。';
+    over.classList.remove('err');
+  };
+  page.addEventListener('input', fit);
+  const zoomBtns = el('div', { class: 'actions' },
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoomV = Math.max(0.5, zoomV / 1.15); fit(); } }, '縮小'),
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoomV = 1; fit(); } }, '画面に合わせる'),
+    el('button', { type: 'button', class: 'btn small', onclick: () => { zoomV = Math.min(2.5, zoomV * 1.15); fit(); } }, '拡大'));
+  let small = false;
+  const sizeBtn = el('button', { type: 'button', class: 'btn small' }, '文字を小さく');
+  sizeBtn.addEventListener('click', () => { small = !small; page.classList.toggle('small', small); sizeBtn.textContent = small ? '文字を標準に' : '文字を小さく'; fit(); });
+  const pmsg = el('p', { class: 'msg', role: 'status' });
+  const printBtn = el('button', { type: 'button', class: 'btn primary' }, '印刷する');
+  printBtn.addEventListener('click', async () => {
+    try { await api('trainingReportLog', { id: t.id, kind: 'print', to: toInput.value }); }
+    catch (e) { pmsg.textContent = /不明な操作|unknown/i.test(e.message) ? '印刷するには、サーバー側（Apps Script）を第23段階に更新してください。' : e.message; pmsg.classList.add('err'); return; }
+    document.body.classList.add('print-report');
+    const done = () => { document.body.classList.remove('print-report'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 1500);
+  });
+  const wordBtn = el('button', { type: 'button', class: 'btn primary' }, 'Wordで保存');
+  wordBtn.addEventListener('click', () => saveReportWord(page, '研修報告書_' + t.held_at.slice(0, 10).replace(/\//g, '-') + '_' + t.training_kind, () => api('trainingReportLog', { id: t.id, kind: 'word', to: toInput.value }), pmsg, wordBtn));
+  const controls = el('div', { class: 'card' },
+    el('h2', null, '研修報告書'),
+    field('宛先', toInput),
+    el('p', { class: 'muted' }, '点線で囲まれた部分を押すと、その場で書き直せます。書き直した内容はアプリには保存されず、印刷とWordにだけ使われます。参加者が多いと2枚以上になります。'),
+    el('div', { class: 'actions' }, printBtn, wordBtn, sizeBtn), over, pmsg,
+    el('p', { class: 'muted' }, 'Wordで保存すると、パソコンでは「ダウンロード」に、iPhone・iPadでは共有メニューから「ファイルに保存」などで保存できます。'),
+    el('span', { style: 'font-size:14px;font-weight:600' }, '表示の大きさ'), zoomBtns);
+  fill(view,
+    el('button', { type: 'button', class: 'btn', style: 'align-self:flex-start', onclick: () => go('trainingDetail', { tid: t.id }) }, '← 研修記録に戻る'),
+    el('h1', null, '研修報告書'),
+    el('div', { class: 'notice' }, '報告書には参加者の氏名が入ります。印刷・Wordの保存は、管理者のログに残ります。保存したファイルの扱いに気をつけてください。'),
+    el('div', { class: 'report-layout' },
+      el('div', { class: 'report-main' }, wrap),
+      el('div', { class: 'report-side' }, controls)));
+  fit();
+  const onResize = () => { if (state.view === 'trainingReport') fit(); else window.removeEventListener('resize', onResize); };
   window.addEventListener('resize', onResize);
 }
 
@@ -1915,7 +2035,7 @@ async function renderStats() {
         : el('p', { class: 'muted' }, 'データがありません。'));
   };
   if (!r.kinds || !r.month_kind) {
-    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第22段階に更新してください。'));
+    fill(result, el('p', { class: 'msg err' }, 'グラフを表示するには、サーバー側（Apps Script）を第23段階に更新してください。'));
     return;
   }
   const t = r.total;
@@ -2834,7 +2954,9 @@ async function renderTrainingDetail() {
   fill(view,
     el('div', { class: 'head-row' },
       el('button', { type: 'button', class: 'btn', onclick: () => go('trainings') }, '← 一覧へ'),
-      t.can_edit ? el('button', { type: 'button', class: 'btn primary', onclick: () => go('trainingForm', { tid: t.id }) }, '編集する') : null),
+      t.can_edit ? el('div', { class: 'actions', style: 'margin:0' },
+        el('button', { type: 'button', class: 'btn', onclick: () => go('trainingReport', { tid: t.id }) }, '研修報告書（印刷・Word）'),
+        el('button', { type: 'button', class: 'btn primary', onclick: () => go('trainingForm', { tid: t.id }) }, '編集する')) : null),
     el('div', { class: 'card' },
       el('div', { class: 'top' }, el('h1', { style: 'margin:0' }, t.training_kind), el('span', { class: 'badge train' }, '研修')),
       el('dl', { class: 'info' },
